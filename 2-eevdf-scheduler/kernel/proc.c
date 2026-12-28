@@ -10,6 +10,19 @@ struct cpu cpus[NCPU];
 
 struct proc proc[NPROC];
 
+// AI was used (Claude).
+
+uint64 nice_to_weight[40] = {
+  88761, 71755, 56483, 46273, 36291,  // 0-4
+  29154, 23254, 18705, 14949, 11916,  // 5-9
+   9548,  7620,  6100,  4904,  3906,  // 10-14
+   3121,  2501,  1991,  1586,  1277,  // 15-19
+   1024,   820,   655,   526,   423,  // 20-24
+    335,   272,   215,   172,   137,  // 25-29
+    110,    87,    70,    56,    45,  // 30-34
+     36,    29,    23,    18,    15   // 35-39
+};
+
 struct proc *initproc;
 
 int nextpid = 1;
@@ -127,6 +140,13 @@ found:
   p->state = USED;
   p->nice = 20;
   // AI was used (Claude).
+
+  // EEVDF initialization
+  p->runtime = 0;
+  p->vruntime = 0;
+  p->vdeadline = 0;
+  p->timeslice = 5;
+  p->is_eligible = 1;
 
   // Allocate a trapframe page.
   if((p->trapframe = (struct trapframe *)kalloc()) == 0){
@@ -257,6 +277,7 @@ growproc(int n)
   return 0;
 }
 
+
 // Create a new process, copying the parent.
 // Sets up child kernel stack to return as if from fork() system call.
 int
@@ -302,6 +323,17 @@ kfork(void)
   release(&wait_lock);
 
   acquire(&np->lock);
+
+  // EEVDF: inherit vruntime, nice
+  np->vruntime = p->vruntime;
+  np->nice = p->nice;
+  // clear runtime, timeslice
+  np->runtime = 0;
+  np->timeslice = 5;
+  // calculate vdeadline 
+  np->vdeadline = np->vruntime + 5 * 1024 / nice_to_weight[np->nice];
+  np->is_eligible = 1;
+
   np->state = RUNNABLE;
   release(&np->lock);
 
@@ -424,46 +456,98 @@ kwait(uint64 addr)
 //  - swtch to start running that process.
 //  - eventually that process transfers control
 //    via swtch back to the scheduler.
+
+// replace scheduler to EEVDF
+
 void
-scheduler(void)
+scheduler(void) // replaced (EEVDF)
 {
   struct proc *p;
   struct cpu *c = mycpu();
 
   c->proc = 0;
   for(;;){
-    // The most recent process to run may have had interrupts
-    // turned off; enable them to avoid a deadlock if all
-    // processes are waiting. Then turn them back off
-    // to avoid a possible race between an interrupt
-    // and wfi.
     intr_on();
     intr_off();
 
-    int found = 0;
-    for(p = proc; p < &proc[NPROC]; p++) {
-      acquire(&p->lock);
-      if(p->state == RUNNABLE) {
-        // Switch to chosen process.  It is the process's job
-        // to release its lock and then reacquire it
-        // before jumping back to us.
-        p->state = RUNNING;
-        c->proc = p;
-        swtch(&c->context, &p->context);
+    uint64 v0 = ~0ULL;  // min vruntime (v0)
+    uint64 sum_w = 0;   // sum wi
+    uint64 sum_vw = 0;  // sum (vi - v0) * wi
 
-        // Process is done running for now.
-        // It should have changed its p->state before coming back.
-        c->proc = 0;
-        found = 1;
+    // v0
+    for(p = proc; p < &proc[NPROC]; p++){
+      acquire(&p->lock);
+      if(p->state == RUNNABLE || p->state == RUNNING){
+        if(p->vruntime < v0)
+          v0 = p->vruntime;
       }
       release(&p->lock);
     }
-    if(found == 0) {
-      // nothing to run; stop running on this core until an interrupt.
+
+    if(v0 == ~0ULL) v0 = 0;
+
+    // sum_w, sum_vw
+    for(p = proc; p < &proc[NPROC]; p++){
+      acquire(&p->lock);
+      if(p->state == RUNNABLE || p->state == RUNNING){
+        sum_w += nice_to_weight[p->nice];
+        sum_vw += (p->vruntime - v0) * nice_to_weight[p->nice];
+      }
+      release(&p->lock);
+    }
+
+    // eligibility update
+    for(p = proc; p < &proc[NPROC]; p++){
+      acquire(&p->lock);
+      if(p->state == RUNNABLE || p->state == RUNNING){
+        if(sum_vw >= (p->vruntime - v0) * sum_w)
+          p->is_eligible = 1;
+        else
+          p->is_eligible = 0;
+      }
+      release(&p->lock);
+    }
+
+    // min vdeadline among eligible
+    struct proc *chosen = 0;
+    for(p = proc; p < &proc[NPROC]; p++){
+      acquire(&p->lock);
+      if(p->state == RUNNABLE && p->is_eligible){
+        if(chosen == 0 || p->vdeadline < chosen->vdeadline)
+          chosen = p;
+      }
+      release(&p->lock);
+    }
+
+    // no eligible; RUNNABLE with min vdeadline
+    if(chosen == 0){
+      for(p = proc; p < &proc[NPROC]; p++){
+        acquire(&p->lock);
+        if(p->state == RUNNABLE){
+          if(chosen == 0 || p->vdeadline < chosen->vdeadline)
+            chosen = p;
+        }
+        release(&p->lock);
+      }
+    }
+
+    // operation
+    if(chosen != 0){
+      acquire(&chosen->lock);
+      // set vdeadline
+      chosen->vdeadline = chosen->vruntime + 5 * 1024 / nice_to_weight[chosen->nice];
+      chosen->timeslice = 5;
+      chosen->state = RUNNING;
+      c->proc = chosen;
+      swtch(&c->context, &chosen->context);
+      c->proc = 0;
+      release(&chosen->lock);
+    } else {
       asm volatile("wfi");
     }
   }
 }
+
 
 // Switch to scheduler.  Must hold only p->lock
 // and have changed proc->state. Saves and restores
@@ -582,6 +666,13 @@ wakeup(void *chan)
     if(p != myproc()){
       acquire(&p->lock);
       if(p->state == SLEEPING && p->chan == chan) {
+
+        p->state = RUNNABLE;
+        // EEVDF: reset timeslice and recompute vdeadline on wakeup
+        p->timeslice = 5;
+        p->vdeadline = p->vruntime + 5 * 1024 / nice_to_weight[p->nice];
+        p->is_eligible = 1;
+
         p->state = RUNNABLE;
       }
       release(&p->lock);
@@ -735,6 +826,11 @@ setnice(int pid, int value) // Valid range for nice values is 0–39
         acquire(&p->lock); // Acquire the spinlock
         if (p->pid == pid) { // The pid of process matches the pid
             p->nice = value; // Overwrite the nice value 
+
+            // EEVDF: recompute vdeadline when nice changes
+            p->vdeadline = p->vruntime + 5 * 1024 / nice_to_weight[p->nice];
+            p->is_eligible = 1;
+
             release(&p->lock); // Release the lock
             return 0; //Success -> return 0
         }
@@ -778,13 +874,26 @@ ps(int pid)
     double-acquire, which causes a panic in xv6's spinlock implementation
     */
 
+    // AI was used (Claude).
+
     if(p == myproc()){
       if(pid == 0 || p->pid == pid){
         if(printed == 0){
-          printf("name\t\tpid\tstate\t\tpriority\n"); // Print the header
-          printed = 1; // Since the header is printed, change printed to 1
+          printf("name\t\tpid\tstate\t\tpriority\truntime/weight\truntime\tvruntime\tvdeadline\teligible\ttick\n"); // Print the header
+          printed = 1; // Header is printed; change printed to 1
         }
-        printf("%s\t\t%d\t%s\t\t%d\n", p->name, p->pid, states[p->state], p->nice); // Print info of process
+        printf("%s\t\tpid:%d\t%s\tpriority:%d\truntime/weight:%lu\truntime:%lu\tvruntime:%lu\tvdeadline:%lu\teligible:%d\ttick:%u\n",
+          p->name,
+          p->pid,
+          states[p->state],
+          p->nice,
+          (p->runtime * 1000) / nice_to_weight[p->nice],
+          p->runtime * 1000,
+          p->vruntime * 1000,
+          p->vdeadline * 1000,
+          p->is_eligible,
+          ticks * 1000
+        ); // Print info of process
         if(pid != 0) return; // Found a specific pid -> return
       }
       i++;
@@ -796,15 +905,37 @@ ps(int pid)
     if(pid == 0){ // Case 2-1: Printing all processes
       if(p->state != UNUSED){ // Skip UNUSED slots
         if(printed == 0){ 
-          printf("name\t\tpid\tstate\t\tpriority\n"); // Print header
+          printf("name\t\tpid\tstate\t\tpriority\truntime/weight\truntime\tvruntime\tvdeadline\teligible\ttick\n"); // Print header
           printed = 1; 
         }
-        printf("%s\t\t%d\t%s\t\t%d\n", p->name, p->pid, states[p->state], p->nice); // Print info of process
+        printf("%s\t\tpid:%d\t%s\tpriority:%d\truntime/weight:%lu\truntime:%lu\tvruntime:%lu\tvdeadline:%lu\teligible:%d\ttick:%u\n",
+          p->name,
+          p->pid,
+          states[p->state],
+          p->nice,
+          (p->runtime * 1000) / nice_to_weight[p->nice],
+          p->runtime * 1000,
+          p->vruntime * 1000,
+          p->vdeadline * 1000,
+          p->is_eligible,
+          ticks * 1000
+        ); // Print info of process
       }
     } else { // Case 2-2: Printing single process
       if(p->pid == pid){
-        printf("name\t\tpid\tstate\t\tpriority\n"); // Print header
-        printf("%s\t\t%d\t%s\t\t%d\n", p->name, p->pid, states[p->state], p->nice); // Print info of process
+        printf("name\t\tpid\tstate\t\tpriority\truntime/weight\truntime\tvruntime\tvdeadline\teligible\ttick\n"); // Print header
+        printf("%s\t\tpid:%d\t%s\tpriority:%d\truntime/weight:%lu\truntime:%lu\tvruntime:%lu\tvdeadline:%lu\teligible:%d\ttick:%u\n",
+          p->name,
+          p->pid,
+          states[p->state],
+          p->nice,
+          (p->runtime * 1000) / nice_to_weight[p->nice],
+          p->runtime * 1000,
+          p->vruntime * 1000,
+          p->vdeadline * 1000,
+          p->is_eligible,
+          ticks * 1000
+        );
         release(&p->lock); // Release lock
         return;
       }

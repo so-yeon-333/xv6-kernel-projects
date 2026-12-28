@@ -92,6 +92,15 @@ struct proc {
   int xstate;                  // Exit status to be returned to parent's wait
   int pid;                     // Process ID
   int nice;  // Added in project 01
+
+  // Added for project02
+  // EEVDF fields
+  uint64 runtime;
+  uint64 vruntime;
+  uint64 vdeadline;
+  int timeslice;
+  int is_eligible;
+
   // wait_lock must be held when using this:
   struct proc *parent;         // Parent process
 
