@@ -127,6 +127,9 @@ kexec(char *path, char **argv)
       last = s+1;
   safestrcpy(p->name, last, sizeof(p->name));
     
+  // 프로젝트 5: 새 프로그램은 이전 mmap 영역을 이어받지 않는다.
+  mmap_cleanup(p);
+
   // Commit to the user image.
   oldpagetable = p->pagetable;
   p->pagetable = pagetable;

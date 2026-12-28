@@ -625,7 +625,6 @@ mmap_fault(pagetable_t pagetable, uint64 va, int write)
 
 // MMAPBASE + addr에 length만큼 연결하고 시작 주소를 돌려준다. 실패하면 0.
 // MAP_ANONYMOUS가 있으면 0으로 채운 메모리를, 없으면 파일을 연결한다.
-// 프로세스가 munmap() 없이 끝나는 경우는 처리하지 않았다.
 uint64
 mmap(uint64 addr, int length, int prot, int flags, int fd, int offset)
 {
@@ -716,6 +715,29 @@ mmap(uint64 addr, int length, int prot, int flags, int fd, int offset)
   return start;
 }
 
+// 프로젝트 5: 영역 하나의 메모리와 파일을 돌려주고 빈 칸으로 만든다.
+// 한 번도 접근하지 않은 page는 uvmunmap()이 건너뛰고,
+// 디스크로 내보낸 page는 swap slot을 돌려준다.
+static void
+mmap_free(struct mmap_area *m)
+{
+  uvmunmap(m->p->pagetable, m->addr, m->length / PGSIZE, 1);
+  if (m->f)
+    fileclose(m->f);
+  m->f = 0;
+  m->p = 0;
+}
+
+// 프로젝트 5: 프로세스의 mmap 영역을 모두 정리한다.
+// 끝나거나 exec할 때 남겨 두면 page table을 지우다가 panic("freewalk: leaf")이 난다.
+void
+mmap_cleanup(struct proc *p)
+{
+  for (int i = 0; i < MAXMMAP; i++)
+    if (mmap_areas[i].p == p)
+      mmap_free(&mmap_areas[i]);
+}
+
 // addr에서 시작하는 영역의 연결을 끊는다. 성공하면 1, 실패하면 -1.
 int
 munmap(uint64 addr)
@@ -735,23 +757,7 @@ munmap(uint64 addr)
   if (m == 0)
     return -1;
 
-  // 한 번도 접근하지 않은 page는 메모리가 없으므로 하나씩 확인해서 돌려준다.
-  int npages = m->length / PGSIZE;
-  for (int i = 0; i < npages; i++) {
-    uint64 va = m->addr + (uint64)i * PGSIZE;
-    pte_t *pte = walk(p->pagetable, va, 0);
-    if (pte == 0)
-      continue;
-    if ((*pte & PTE_V) == 0)
-      continue;
-    uvmunmap(p->pagetable, va, 1, 1);
-  }
-
-  if (m->f)
-    fileclose(m->f);
-  m->f = 0;
-  m->p = 0;
-
+  mmap_free(m);
   return 1;
 }
 

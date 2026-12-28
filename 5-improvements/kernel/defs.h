@@ -182,6 +182,7 @@ int             munmap(uint64);
 int             freemem(void);
 int             mmap_copy(struct proc *parent, struct proc *child);
 uint64          mmap_fault(pagetable_t, uint64, int);
+void            mmap_cleanup(struct proc *);  // 프로젝트 5
 
 // plic.c
 void            plicinit(void);

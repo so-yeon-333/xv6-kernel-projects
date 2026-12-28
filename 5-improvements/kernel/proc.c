@@ -314,6 +314,7 @@ kfork(void)
   // 프로젝트 3: uvmcopy()는 0부터 p->sz까지만 복사하므로
   // 그 위에 있는 mmap 영역은 따로 복사한다.
   if (mmap_copy(p, np) < 0) {
+    mmap_cleanup(np);  // 프로젝트 5: 복사하다 만 영역을 정리한다
     acquire(&np->lock);
     freeproc(np);
     release(&np->lock);
@@ -385,6 +386,9 @@ kexit(int status)
 
   if(p == initproc)
     panic("init exiting");
+
+  // 프로젝트 5: munmap()을 부르지 않은 mmap 영역을 정리한다.
+  mmap_cleanup(p);
 
   // Close all open files.
   for(int fd = 0; fd < NOFILE; fd++){
