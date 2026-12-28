@@ -28,6 +28,7 @@ main()
     iinit();         // inode table
     swapinit();      // 프로젝트 4: swap slot bitmap
     lruinit();       // 프로젝트 4: 내보낼 수 있는 page의 리스트
+    mmapinit();      // 프로젝트 5: mmap 영역 배열의 lock
     fileinit();      // file table
     virtio_disk_init(); // emulated hard disk
     userinit();      // first user process

@@ -597,8 +597,18 @@ ismapped(pagetable_t pagetable, uint64 va)
 
 
 // 프로젝트 3: mmap
-// 모든 프로세스가 함께 쓰는 배열이다. CPU 1개를 기준으로 만들어서 lock은 쓰지 않았다.
+// 모든 프로세스가 함께 쓰는 배열이다.
 struct mmap_area mmap_areas[MAXMMAP];
+
+// 프로젝트 5: 빈 칸을 찾고 채우는 동안 잡는다. CPU가 1개여도 timer interrupt로
+// 다른 프로세스가 끼어들어 같은 칸을 잡을 수 있다.
+static struct spinlock mmap_lock;
+
+void
+mmapinit(void)
+{
+  initlock(&mmap_lock, "mmap");
+}
 
 // mmap의 권한을 PTE의 권한 bit로 바꾼다.
 static int
@@ -725,6 +735,7 @@ mmap(uint64 addr, int length, int prot, int flags, int fd, int offset)
       return 0;
   }
 
+  acquire(&mmap_lock);
   struct mmap_area *slot = 0;
   for (int i = 0; i < MAXMMAP; i++) {
     if (mmap_areas[i].p == 0) {
@@ -732,8 +743,10 @@ mmap(uint64 addr, int length, int prot, int flags, int fd, int offset)
       break;
     }
   }
-  if (slot == 0)
+  if (slot == 0) {
+    release(&mmap_lock);
     return 0;
+  }
 
   slot->addr = start;
   slot->length = length;
@@ -742,6 +755,7 @@ mmap(uint64 addr, int length, int prot, int flags, int fd, int offset)
   slot->flags = flags;
   slot->f = f;
   slot->p = p;
+  release(&mmap_lock);
   if (f)
     filedup(f);
 
@@ -832,6 +846,7 @@ mmap_copy(struct proc *parent, struct proc *child)
     if (pm->p != parent)
       continue;
 
+    acquire(&mmap_lock);
     struct mmap_area *cm = 0;
     for (int j = 0; j < MAXMMAP; j++) {
       if (mmap_areas[j].p == 0) {
@@ -839,11 +854,14 @@ mmap_copy(struct proc *parent, struct proc *child)
         break;
       }
     }
-    if (cm == 0)
+    if (cm == 0) {
+      release(&mmap_lock);
       return -1;
+    }
 
     *cm = *pm;
     cm->p = child;
+    release(&mmap_lock);
     if (cm->f)
       filedup(cm->f);
 

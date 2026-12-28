@@ -184,6 +184,7 @@ int             freemem(void);
 int             mmap_copy(struct proc *parent, struct proc *child);
 uint64          mmap_fault(pagetable_t, uint64, int);
 // 프로젝트 5
+void            mmapinit(void);
 void            mmap_cleanup(struct proc *);
 int             fill_page(pagetable_t, uint64, char *, uint);
 
