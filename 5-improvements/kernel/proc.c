@@ -824,6 +824,9 @@ procdump(void)
 int
 getnice(int pid)
 {
+    // 프로젝트 5: 빈 칸은 pid가 0이므로 찾지 않는다.
+    if (pid <= 0)
+        return -1;
     int i = 0;
     while (i < NPROC) {
         struct proc *p = &proc[i]; 
@@ -843,7 +846,7 @@ getnice(int pid)
 int
 setnice(int pid, int value)
 {
-    if (value < 0 || value > 39) {
+    if (pid <= 0 || value < 0 || value > 39) {
         return -1;  
     }
     int i = 0;
@@ -997,7 +1000,8 @@ waitpid(int pid)
       i++;
     }
 
-    if(found == 0){
+    // 프로젝트 5: 기다리는 중에 kill되면 자식을 기다리지 않고 끝낸다.
+    if(found == 0 || killed(myp)){
       release(&wait_lock);
       return -1;
     }
