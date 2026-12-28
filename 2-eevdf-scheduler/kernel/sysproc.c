@@ -108,7 +108,7 @@ sys_uptime(void)
   return xticks;
 }
 
-//Added for project 01
+// 프로젝트 1
 uint64 sys_getnice(void) {
     int pid;
     argint(0, &pid);

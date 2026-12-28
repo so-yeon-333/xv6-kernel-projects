@@ -10,8 +10,7 @@ struct cpu cpus[NCPU];
 
 struct proc proc[NPROC];
 
-// AI was used (Claude).
-
+// 프로젝트 2: nice 값(0~39)별 가중치. 리눅스와 같은 값을 쓴다.
 uint64 nice_to_weight[40] = {
   88761, 71755, 56483, 46273, 36291,  // 0-4
   29154, 23254, 18705, 14949, 11916,  // 5-9
@@ -28,8 +27,7 @@ struct proc *initproc;
 int nextpid = 1;
 struct spinlock pid_lock;
 
-//Added for project 01
-extern uint64 memory_available(void);
+extern uint64 memory_available(void);  // 프로젝트 1: kalloc.c에 있다
 extern void forkret(void);
 static void freeproc(struct proc *p);
 
@@ -138,22 +136,18 @@ allocproc(void)
 found:
   p->pid = allocpid();
   p->state = USED;
-  p->nice = 20;
-  // AI was used (Claude).
+  p->nice = 20;  // 프로젝트 1: 기본값
 
-  // EEVDF initialization
+  // 프로젝트 2: EEVDF에서 쓰는 값
   p->runtime = 0;
   p->vruntime = 0;
   p->vdeadline = 0;
   p->timeslice = 5;
   p->is_eligible = 1;
 
-  // PA4: kalloc() and proc_pagetable() (via walk) may now sleep, because a
-  // failed allocation triggers swap_out(), which does disk I/O. Holding
-  // p->lock across a sleep makes sched() panic("sched locks"). The slot is
-  // already reserved (state==USED), so on a single CPU no one else will
-  // touch it -- drop p->lock during the allocations and retake it after.
-  // AI was used (Claude) to diagnose and fix this.
+  // 프로젝트 4: kalloc()이 page를 디스크로 내보내느라 잠들 수 있다.
+  // spinlock을 잡은 채로 잠들면 panic("sched locks")이 나므로 할당하는 동안 풀어 둔다.
+  // 이미 USED로 바꿨기 때문에 다른 프로세스가 이 칸을 가져가지 않는다.
   release(&p->lock);
 
   // Allocate a trapframe page.
@@ -304,13 +298,8 @@ kfork(void)
     return -1;
   }
 
-  // PA4: uvmcopy()/mmap_copy() may now sleep -- if a parent page is swapped
-  // out, uvmcopy() calls swap_in(), which does disk I/O (bread/virtio) and
-  // blocks. allocproc() returned np with np->lock held; holding a spinlock
-  // across a sleep makes sched() see noff>1 and panic("sched locks").
-  // np is not yet RUNNABLE and not yet linked to any parent, so no other
-  // context can touch it -- safe to drop np->lock for the copy and retake
-  // it afterwards. AI was used (Claude) to diagnose and fix this.
+  // 프로젝트 4: uvmcopy()와 mmap_copy()도 잠들 수 있어서 lock을 풀어 둔다.
+  // np는 아직 RUNNABLE이 아니라서 다른 곳에서 건드리지 않는다.
   release(&np->lock);
 
   // Copy user memory from parent to child.
@@ -322,10 +311,8 @@ kfork(void)
   }
   np->sz = p->sz;
 
-  // Added for project 03 (Virtual Memory / mmap) — slides 7, 38, 45.
-  // Duplicate parent's mmap regions into the child. uvmcopy above
-  // only walks [0, p->sz), so the mmap region (>= MMAPBASE) is
-  // copied separately here.
+  // 프로젝트 3: uvmcopy()는 0부터 p->sz까지만 복사하므로
+  // 그 위에 있는 mmap 영역은 따로 복사한다.
   if (mmap_copy(p, np) < 0) {
     acquire(&np->lock);
     freeproc(np);
@@ -359,13 +346,11 @@ kfork(void)
 
   acquire(&np->lock);
 
-  // EEVDF: inherit vruntime, nice
+  // 프로젝트 2: vruntime과 nice는 부모의 값을 이어받고, 나머지는 새로 시작한다.
   np->vruntime = p->vruntime;
   np->nice = p->nice;
-  // clear runtime, timeslice
   np->runtime = 0;
   np->timeslice = 5;
-  // calculate vdeadline 
   np->vdeadline = np->vruntime + 5 * 1024 / nice_to_weight[np->nice];
   np->is_eligible = 1;
 
@@ -492,10 +477,8 @@ kwait(uint64 addr)
 //  - eventually that process transfers control
 //    via swtch back to the scheduler.
 
-// replace scheduler to EEVDF
-
 void
-scheduler(void) // replaced (EEVDF)
+scheduler(void)
 {
   struct proc *p;
   struct cpu *c = mycpu();
@@ -505,11 +488,11 @@ scheduler(void) // replaced (EEVDF)
     intr_on();
     intr_off();
 
-    uint64 v0 = ~0ULL;  // min vruntime (v0)
-    uint64 sum_w = 0;   // sum wi
-    uint64 sum_vw = 0;  // sum (vi - v0) * wi
+    // 프로젝트 2: Round Robin 대신 EEVDF로 다음 프로세스를 고른다.
+    uint64 v0 = ~0ULL;  // 가장 작은 vruntime
+    uint64 sum_w = 0;  // 가중치의 합
+    uint64 sum_vw = 0;  // (vruntime - v0) * 가중치의 합
 
-    // v0
     for(p = proc; p < &proc[NPROC]; p++){
       acquire(&p->lock);
       if(p->state == RUNNABLE || p->state == RUNNING){
@@ -521,7 +504,6 @@ scheduler(void) // replaced (EEVDF)
 
     if(v0 == ~0ULL) v0 = 0;
 
-    // sum_w, sum_vw
     for(p = proc; p < &proc[NPROC]; p++){
       acquire(&p->lock);
       if(p->state == RUNNABLE || p->state == RUNNING){
@@ -531,10 +513,11 @@ scheduler(void) // replaced (EEVDF)
       release(&p->lock);
     }
 
-    // eligibility update
     for(p = proc; p < &proc[NPROC]; p++){
       acquire(&p->lock);
       if(p->state == RUNNABLE || p->state == RUNNING){
+        // vruntime이 가중 평균(v0 + sum_vw / sum_w) 이하이면 eligible이다.
+        // 정수 나눗셈으로 값이 잘리지 않도록 양쪽에 sum_w를 곱해서 비교한다.
         if(sum_vw >= (p->vruntime - v0) * sum_w)
           p->is_eligible = 1;
         else
@@ -543,7 +526,7 @@ scheduler(void) // replaced (EEVDF)
       release(&p->lock);
     }
 
-    // min vdeadline among eligible
+    // eligible인 프로세스 중에서 vdeadline이 가장 빠른 것을 고른다.
     struct proc *chosen = 0;
     for(p = proc; p < &proc[NPROC]; p++){
       acquire(&p->lock);
@@ -554,7 +537,7 @@ scheduler(void) // replaced (EEVDF)
       release(&p->lock);
     }
 
-    // no eligible; RUNNABLE with min vdeadline
+    // 없으면 실행할 수 있는 프로세스 전체에서 고른다.
     if(chosen == 0){
       for(p = proc; p < &proc[NPROC]; p++){
         acquire(&p->lock);
@@ -566,10 +549,9 @@ scheduler(void) // replaced (EEVDF)
       }
     }
 
-    // operation
     if(chosen != 0){
       acquire(&chosen->lock);
-      // set vdeadline
+      // 새 time slice를 주고 vdeadline을 다시 계산한다.
       chosen->vdeadline = chosen->vruntime + 5 * 1024 / nice_to_weight[chosen->nice];
       chosen->timeslice = 5;
       chosen->state = RUNNING;
@@ -703,7 +685,7 @@ wakeup(void *chan)
       if(p->state == SLEEPING && p->chan == chan) {
 
         p->state = RUNNABLE;
-        // EEVDF: reset timeslice and recompute vdeadline on wakeup
+        // 프로젝트 2: 깨어나면 time slice와 vdeadline을 새로 계산한다.
         p->timeslice = 5;
         p->vdeadline = p->vruntime + 5 * 1024 / nice_to_weight[p->nice];
         p->is_eligible = 1;
@@ -818,78 +800,59 @@ procdump(void)
   }
 }
 
-/* 
-1. getnice(int pid)
-Reads and returns the nice value of the process with the given pid.
-
-Call path: user app -> usys.S (ecall) -> sys_getnice()-> getnice()
-*/
+// 프로젝트 1: pid가 같은 프로세스의 nice 값을 돌려준다. 없으면 -1.
 int
 getnice(int pid)
 {
-    int i = 0; // Iterate through the proc[] array from 0
-    while (i < NPROC) {  // NPROC = 64 (maximum numbers of process slots)
+    int i = 0;
+    while (i < NPROC) {
         struct proc *p = &proc[i]; 
-        acquire(&p->lock); // Acquire the spinlock (prevents race condition)
-        if (p->pid == pid) { // The pid of process matches the pid           
-            int niceValue = p->nice; // Save nice value to a local variable before releasing the lock
-            release(&p->lock);       // Release the lock before returning
-            return niceValue;        // Success: return the nice value of the process
+        acquire(&p->lock);
+        if (p->pid == pid) {
+            int niceValue = p->nice;  // lock을 풀기 전에 복사해 둔다
+            release(&p->lock);
+            return niceValue;
         }
         release(&p->lock); 
         i = i + 1;
-    } // Finished scanning the entire table without finding the pid
-    return -1; // Fail: no process with the given pid exists -> return -1
+    }
+    return -1;
 }
 
-/* 
-2. setnice(int pid, int value)
-Changes the nice value of the process with the given pid to value.
-
-Call path: user app -> usys.S (ecall) -> sys_setnice() -> setnice() 
-*/
+// 프로젝트 1: nice 값(0~39)을 바꾼다. 성공하면 0, 실패하면 -1.
 int
-setnice(int pid, int value) // Valid range for nice values is 0–39
+setnice(int pid, int value)
 {
-    if (value < 0 || value > 39) { //Fail: value out of range -> return -1
+    if (value < 0 || value > 39) {
         return -1;  
     }
     int i = 0;
-    while (i < NPROC) { // Iterate through the proc[] array to find the process with the given pid.
+    while (i < NPROC) {
 
         struct proc *p = &proc[i];
-        acquire(&p->lock); // Acquire the spinlock
-        if (p->pid == pid) { // The pid of process matches the pid
-            p->nice = value; // Overwrite the nice value 
+        acquire(&p->lock);
+        if (p->pid == pid) {
+            p->nice = value;
 
-            // EEVDF: recompute vdeadline when nice changes
+            // 프로젝트 2: 가중치가 바뀌었으므로 vdeadline도 다시 계산한다.
             p->vdeadline = p->vruntime + 5 * 1024 / nice_to_weight[p->nice];
             p->is_eligible = 1;
 
-            release(&p->lock); // Release the lock
-            return 0; //Success -> return 0
+            release(&p->lock);
+            return 0;
         }
         release(&p->lock);
         i = i + 1;
-    } // No process with the given pid was found.
-    return -1; // Fail -> return -1
+    }
+    return -1;
 }
 
-/*
-3. ps(int pid)
-Prints the status of process(name, pid, state, nice value) to the console
-If pid is 0, print all process
-Prints the process with the matching pid
-If no matching process, print nothing
-
-Call path: user app -> usys.S (ecall) -> sys_ps() -> ps()
-
-AI was used (Claude).
-*/
+// 프로젝트 1: 프로세스 정보를 출력한다. pid가 0이면 모두 출력하고,
+// pid가 같은 프로세스가 없으면 아무것도 출력하지 않는다.
 void
 ps(int pid)
 {
-  static char *states[] = { // String table for process state names.
+  static char *states[] = {
     [UNUSED]    "UNUSED",
     [USED]      "USED",
     [SLEEPING]  "SLEEPING",
@@ -898,24 +861,17 @@ ps(int pid)
     [ZOMBIE]    "ZOMBIE"
   };
 
-  int printed = 0; // Tracks whether the header line has been printed yet
+  int printed = 0;  // 표의 제목을 한 번만 출력하기 위한 표시
   int i = 0;
   while (i < NPROC){
     struct proc *p = &proc[i];  
-    /*
-    Case 1: current process
-    The process that called ps() — myproc() — is handled without acquiring lock
-    Reason: calling acquire() on one's own lock would result in a
-    double-acquire, which causes a panic in xv6's spinlock implementation
-    */
 
-    // AI was used (Claude).
-
+    // 자기 자신의 정보는 lock 없이 읽는다.
     if(p == myproc()){
       if(pid == 0 || p->pid == pid){
         if(printed == 0){
-          printf("name\t\tpid\tstate\t\tpriority\truntime/weight\truntime\tvruntime\tvdeadline\teligible\ttick\n"); // Print the header
-          printed = 1; // Header is printed; change printed to 1
+          printf("name\t\tpid\tstate\t\tpriority\truntime/weight\truntime\tvruntime\tvdeadline\teligible\ttick\n");
+          printed = 1;
         }
         printf("%s\t\tpid:%d\t%s\tpriority:%d\truntime/weight:%lu\truntime:%lu\tvruntime:%lu\tvdeadline:%lu\teligible:%d\ttick:%u\n",
           p->name,
@@ -928,19 +884,18 @@ ps(int pid)
           p->vdeadline * 1000,
           p->is_eligible,
           ticks * 1000
-        ); // Print info of process
-        if(pid != 0) return; // Found a specific pid -> return
+        );
+        if(pid != 0) return;
       }
       i++;
       continue;
     }
   
-    // Case 2: any other process
-    acquire(&p->lock); //Acquire the lock to ensure the process state does not change while we are reading its fields
-    if(pid == 0){ // Case 2-1: Printing all processes
-      if(p->state != UNUSED){ // Skip UNUSED slots
+    acquire(&p->lock);
+    if(pid == 0){
+      if(p->state != UNUSED){
         if(printed == 0){ 
-          printf("name\t\tpid\tstate\t\tpriority\truntime/weight\truntime\tvruntime\tvdeadline\teligible\ttick\n"); // Print header
+          printf("name\t\tpid\tstate\t\tpriority\truntime/weight\truntime\tvruntime\tvdeadline\teligible\ttick\n");
           printed = 1; 
         }
         printf("%s\t\tpid:%d\t%s\tpriority:%d\truntime/weight:%lu\truntime:%lu\tvruntime:%lu\tvdeadline:%lu\teligible:%d\ttick:%u\n",
@@ -954,11 +909,11 @@ ps(int pid)
           p->vdeadline * 1000,
           p->is_eligible,
           ticks * 1000
-        ); // Print info of process
+        );
       }
-    } else { // Case 2-2: Printing single process
+    } else {
       if(p->pid == pid){
-        printf("name\t\tpid\tstate\t\tpriority\truntime/weight\truntime\tvruntime\tvdeadline\teligible\ttick\n"); // Print header
+        printf("name\t\tpid\tstate\t\tpriority\truntime/weight\truntime\tvruntime\tvdeadline\teligible\ttick\n");
         printf("%s\t\tpid:%d\t%s\tpriority:%d\truntime/weight:%lu\truntime:%lu\tvruntime:%lu\tvdeadline:%lu\teligible:%d\ttick:%u\n",
           p->name,
           p->pid,
@@ -971,94 +926,65 @@ ps(int pid)
           p->is_eligible,
           ticks * 1000
         );
-        release(&p->lock); // Release lock
+        release(&p->lock);
         return;
       }
     }
-    release(&p->lock); // Release lock
+    release(&p->lock);
     i++;
-  } // Case 3: If pid is not 0 and no matching process was found, nothing is printed
+  }
 }
 
-/*
- 4. meminfo()
-Returns the amount of free physical memory in bytes.
-Instead of accessing kmem directly, this function delegates to
-memory_available() defined in kalloc.c.
-
-Call path: user app -> usys.S (ecall) -> sys_meminfo() -> meminfo()
--> memory_available() [kalloc.c]
-
-AI was used (Claude).
-*/
+// 프로젝트 1: 남은 메모리의 크기(byte)를 돌려준다.
 uint64
 meminfo(void)
 {
-  return memory_available(); // Simply forward the result from memory_available()
+  return memory_available();
 }
 
 
-/*
-5. waitpid(int pid)
-Blocks the calling process until the child process with the given pid terminates
-Returns 0 on success (target process has exited)
-Returns -1 on failure 
-(The given pid does not exist 
-or the process with that pid is not a child of the caller)
-
-Call path: user app -> usys.S (ecall) -> sys_waitpid() -> waitpid()
-
-Difference from xv6's built-in wait():
-wait()    — blocks until ANY child exits.
-waitpid() — blocks until a SPECIFIC child (by pid) exits.
-
-AI was used (Claude).
-*/
+// 프로젝트 1: pid가 같은 자식이 끝날 때까지 기다린다.
+// wait()는 자식 중 아무나 끝나면 돌아오지만, waitpid()는 지정한 자식만 기다린다.
+// 성공하면 0, 그런 자식이 없으면 -1.
 int
 waitpid(int pid)
 {
-  struct proc *myp = myproc(); // myproc() returns a pointer to the currently running process (the caller)
-  // Used to verify that the target process is a direct child of the caller.
+  struct proc *myp = myproc();
 
-  acquire(&wait_lock); // Held here to avoid missing a wakeup from kexit().
-  // Without this lock, the child could call wakeup() before we call sleep(),
-  // -> sleep forever waiting for a signal that already passed
+  // 자식이 살아 있는 것을 확인하고 잠들기 전에 자식이 끝나면
+  // wakeup을 놓치므로, 확인하기 전부터 wait_lock을 잡는다.
+  acquire(&wait_lock);
 
   while (1){
-    int found = 0; // 0: a child with the given pid not found, 1: found
+    int found = 0;
     int i = 0;
-    while (i < NPROC){ // Scan the entire process table to find the target child
+    while (i < NPROC){
       struct proc *p = &proc[i];
       acquire(&p->lock);
-      if(p->pid == pid && p->parent == myp){ // p->pid matches the requested pid,
-        // p->parent == myp — the process must be a direct child of the caller.
+      if(p->pid == pid && p->parent == myp){
         found = 1;
-        if(p->state == ZOMBIE){ // Case 2: The child has exited but its resources have not been reclaimed yet (ZOMBIE).
-          freeproc(p); // Release the child's memory, pagetable, and reset the slot to UNUSED
+        if(p->state == ZOMBIE){
+          freeproc(p);
           release(&p->lock);
           release(&wait_lock);
-          return 0; // Success — child has exited and resources are reclaimed -> return 0
+          return 0;
         }
 
-        // Case 3: Child exists but has not exited yet
         release(&p->lock);
-        break; // Break out and sleep below
+        break;
       }
       release(&p->lock);
       i++;
     }
 
-    if(found == 0){ // Case 1: The given pid does not exist or belongs to another process's child
+    if(found == 0){
       release(&wait_lock);
       return -1;
     }
 
-    sleep(myp, &wait_lock); // The child is still running. Rather than busy-waiting,
-    // we call sleep() to give up the CPU until the child exits.
-    // When the child calls kexit(), it calls wakeup(p->parent) to wake us up.
-    // sleep() releases wait_lock and suspends the caller,
-    // then re-acquires wait_lock before returning.
+    // sleep()은 wait_lock을 풀고 잠들며, 깨어날 때 다시 잡는다.
+    // 다른 자식이 깨웠을 수도 있으므로 처음부터 다시 확인한다.
+    sleep(myp, &wait_lock);
 
-    // Woke up — loop back to re-check whether the child has exited.
   }
 }

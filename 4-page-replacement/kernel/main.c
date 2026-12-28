@@ -26,8 +26,8 @@ main()
     plicinithart();  // ask PLIC for device interrupts
     binit();         // buffer cache
     iinit();         // inode table
-    swapinit();      // PA4: swap bitmap -- proj4 README
-    lruinit();       // PA4: LRU list -- proj4 README
+    swapinit();      // 프로젝트 4: swap slot bitmap
+    lruinit();       // 프로젝트 4: 내보낼 수 있는 page의 리스트
     fileinit();      // file table
     virtio_disk_init(); // emulated hard disk
     userinit();      // first user process

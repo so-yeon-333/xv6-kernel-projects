@@ -36,11 +36,11 @@
 // the kernel expects there to be RAM
 // for use by the kernel and user pages
 // from physical address 0x80000000 to PHYSTOP.
-// Change noted in project4 README
 #define KERNBASE 0x80000000L
-#define PHYSTOP  (KERNBASE + 4*1024*1024 + 512*1024)  // 4.5 MiB
-#define SWAPBASE 2000
-#define SWAPMAX  28000
+// 프로젝트 4: swap이 일어나도록 메모리를 128MB에서 4.5MB로 줄였다.
+#define PHYSTOP  (KERNBASE + 4*1024*1024 + 512*1024)
+#define SWAPBASE 2000  // swap 영역이 시작하는 디스크 block
+#define SWAPMAX  28000  // swap 영역의 크기(block)
 
 // map the trampoline page to the highest address,
 // in both user and kernel space.

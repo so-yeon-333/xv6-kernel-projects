@@ -47,7 +47,7 @@ xv6 shell에서 테스트를 실행할 수 있습니다.
 | --- | --- | --- |
 | 1 | `mytest` | system call 5개의 정상·오류 상황 25가지 |
 | 2 | `tni`, `tcfs`, `tnw`, `tvr` | nice 상속, 공평한 분배, 가중치, sleep 후 처리 |
-| 3 | `pa3_test 1` ~ `pa3_test 5` | anonymous·file mapping, fork, 메모리 반납 |
+| 3 | `pa3_test 1` ~ `pa3_test 3` | anonymous·file mapping, fork, 메모리 반납 |
 | 4 | `pa4_test 1` ~ `pa4_test 4` | swap 후 데이터 보존, 메모리 부족 처리 |
 
 ## 알려진 한계
@@ -57,8 +57,20 @@ xv6 shell에서 테스트를 실행할 수 있습니다.
 
 ## AI 사용
 
-코드 일부와 오류의 원인을 찾고 고치는 과정에서 Claude의 도움을 받았고, 해당하는 부분은 코드 주석에 `AI was used`로 표시했습니다.
+코드 일부를 작성하고 오류의 원인을 찾는 과정에서 Claude의 도움을 받았습니다.
+
+<details>
+<summary>도움받은 부분 보기</summary>
+
+| 프로젝트 | 도움받은 부분 |
+| --- | --- |
+| 1 | `ps()`, `meminfo()`, `waitpid()`, `allocproc()`의 nice 초기화, 테스트 환경 설정 |
+| 2 | `nice_to_weight` 배열의 link 오류, `ps()`의 출력 형식 |
+| 3 | `mmap()`이 실패했을 때 되돌리기, `mmap_fault()`의 권한 확인, `munmap()`, `mmap_copy()` |
+| 4 | `swap.c`와 `lru.c`의 초안, 커널에 연결하는 부분(`kalloc()`, `mappages()`, `uvmunmap()`, `uvmcopy()`, `struct page`), 오류의 원인을 찾고 고치기(`allocproc()`, `kfork()`, `usertrap()`, `vmfault()`, `uvmclear()`) |
+
+</details>
 
 ## 출처와 라이선스
 
-원본 xv6는 MIT에서 만들었고 [MIT License](LICENSE)를 따릅니다. 프로젝트 4의 `swap.c`와 `lru.c`는 수업에서 받은 뼈대 코드에 이어서 구현했고, `pa4_test.c`는 수업에서 받은 테스트입니다.
+원본 xv6는 MIT에서 만들었고 [MIT License](LICENSE)를 따릅니다. 원래 있던 주석은 영어 그대로 두고, 추가한 코드에는 한국어로 주석을 달았습니다. 프로젝트 4의 `swap.c`와 `lru.c`는 수업에서 받은 뼈대 코드에 이어서 구현했습니다. `mytest.c`는 수업 예시를 바탕으로 테스트를 늘린 것이고, 나머지 프로젝트 테스트(`tni`, `tcfs`, `tnw`, `tvr`, `pa3_test`, `pa4_test`)는 수업에서 받은 것입니다.

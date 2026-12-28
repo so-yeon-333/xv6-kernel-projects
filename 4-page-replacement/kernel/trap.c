@@ -69,12 +69,8 @@ usertrap(void)
   } else if((which_dev = devintr()) != 0){
     // ok
   } else if(r_scause() == 15 || r_scause() == 13 || r_scause() == 12){
-    // PA4: scause 12 is an instruction-page fault. User text/rodata pages
-    // carry PTE_U and are tracked in the LRU, so they can be swapped out
-    // too. If we only handle load(13)/store(15) faults, an instruction
-    // fetch from a swapped-out page falls through to vmfault(), which
-    // zero-fills it and destroys the code. Treat 12 like 13/15 so the
-    // swap-in path runs. AI was used (Claude) to diagnose and fix this.
+    // 프로젝트 4: 코드가 담긴 page도 디스크로 나갈 수 있으므로
+    // 읽기(13), 쓰기(15)와 함께 명령어를 읽다가 생긴 page fault(12)도 처리한다.
     uint64 va = r_stval();
     pte_t *pte = walk(p->pagetable, va, 0);
     if(pte != 0 && (*pte & PTE_V) == 0 && (*pte & PTE_S)){
@@ -82,9 +78,7 @@ usertrap(void)
         printf("usertrap(): swap_in failed scause 0x%lx pid=%d\n", r_scause(), p->pid);
         setkilled(p);
       }
-      // success -> the faulting instruction will re-execute
     } else if(vmfault(p->pagetable, va, (r_scause() == 13) ? 1 : 0) != 0){
-      // lazy-allocated / mmap page handled
     } else {
       printf("usertrap(): unexpected scause 0x%lx pid=%d\n", r_scause(), p->pid);
       printf("            sepc=0x%lx stval=0x%lx\n", r_sepc(), r_stval());
@@ -188,12 +182,12 @@ clockintr()
   }
 
 
-  // EEVDF: Update present proccess
+  // 프로젝트 2: 실행 중인 프로세스의 시간을 기록한다.
+  // 가중치가 클수록 vruntime이 천천히 늘어난다.
   struct proc *p = myproc();
   if(p != 0 && p->state == RUNNING){
     acquire(&p->lock);
     p->runtime += 1;
-    // vruntime += 1 * 1024 / weight
     p->vruntime += 1024 / nice_to_weight[p->nice];
     p->timeslice -= 1;
     release(&p->lock);
@@ -202,7 +196,7 @@ clockintr()
   // ask for the next timer interrupt. this also clears
   // the interrupt request. 1000000 is about a tenth
   // of a second.
-  w_stimecmp(r_time() + 100000); // Project 2: shorter timer interval
+  w_stimecmp(r_time() + 100000);  // 프로젝트 2: 간격을 1/10로 줄임
 }
 
 // check if it's an external interrupt or software interrupt,

@@ -20,13 +20,13 @@
 #define SYS_link   19
 #define SYS_mkdir  20
 #define SYS_close  21
-// added for project 01
+// 프로젝트 1
 #define SYS_getnice 22
 #define SYS_setnice 23
 #define SYS_ps      24
 #define SYS_meminfo 25
 #define SYS_waitpid 26
-// added for project 03 (Virtual Memory / mmap)
+// 프로젝트 3
 #define SYS_mmap    27
 #define SYS_munmap  28
 #define SYS_freemem 29

@@ -24,7 +24,7 @@ int getpid(void);
 char* sys_sbrk(int,int);
 int pause(int);
 int uptime(void);
-// system calls added in project 1
+// 프로젝트 1
 int getnice(int);
 int setnice(int, int);
 void ps(int);

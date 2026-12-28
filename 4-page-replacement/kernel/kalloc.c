@@ -67,10 +67,6 @@ kfree(void *pa)
 // Returns a pointer that the kernel can use.
 // Returns 0 if the memory cannot be allocated.
 
-// proj4: when the free-list is empty, evict a user page via swap_out()
-// and use the freed frame. swap_out() must run WITHOUT kmem.lock held,
-// since it performs disk I/O (which can sleep) and calls back into the
-// allocator paths. AI was used (Claude) for the swap-out integration.
 void *
 kalloc(void)
 {
@@ -82,13 +78,12 @@ kalloc(void)
     kmem.freelist = r->next;
   release(&kmem.lock);
 
+  // 프로젝트 4: 빈 page가 없으면 사용자 page 하나를 디스크로 내보내고 그 자리를 쓴다.
+  // 디스크를 기다리며 잠들 수 있어서 kmem.lock을 푼 뒤에 부른다.
   if(r == 0){
-    // Free-list empty: try to reclaim a frame by swapping a victim out.
     r = (struct run *)swap_out();
     if(r == 0)
-      return 0;                      // both RAM and swap exhausted -> OOM
-    // swap_out returns a frame that is no longer mapped anywhere; it is
-    // ours to hand out directly (do NOT push it back on the freelist).
+      return 0;
   }
 
   if(r)
@@ -96,23 +91,19 @@ kalloc(void)
   return (void*)r;
 }
 
-/*
-Helper function for meminfo() 
-Returns total amount of free memory
-Traverses kmem.freelist to count the number of free pages 
-and returns the total available physical memory in bytes (count × PGSIZE)
-*/
+// 프로젝트 1: 남은 메모리의 크기(byte)를 돌려준다.
+// kmem은 이 파일 안에서만 쓰므로 세는 함수도 여기에 두었다.
 uint64
 memory_available(void)
 {
   struct run *r;
   uint64 count = 0;
-  acquire(&kmem.lock); // Prevent concurrent alloc/free while counting
+  acquire(&kmem.lock);
   r = kmem.freelist;
   while(r){
-    count++; // Count each free page
+    count++;
     r = r->next;
   }
   release(&kmem.lock);
-  return count * PGSIZE; // free pages × PGSIZE(4096) bytes = total free memory
+  return count * PGSIZE;
 }

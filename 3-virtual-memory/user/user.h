@@ -24,14 +24,14 @@ int getpid(void);
 char* sys_sbrk(int,int);
 int pause(int);
 int uptime(void);
-// system calls added in project 1
+// 프로젝트 1
 int getnice(int);
 int setnice(int, int);
 void ps(int);
 uint64 meminfo(void);
 int waitpid(int);
 
-// system calls added in project 3 (Virtual Memory / mmap)
+// 프로젝트 3
 uint64 mmap(uint64 addr, int length, int prot, int flags, int fd, int offset);
 int munmap(uint64 addr);
 int freemem(void);

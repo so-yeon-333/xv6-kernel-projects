@@ -360,15 +360,15 @@ typedef uint64 *pagetable_t; // 512 PTEs
 #define PTE_W (1L << 2)
 #define PTE_X (1L << 3)
 #define PTE_U (1L << 4) // user can access
-#define PTE_A (1L << 6) // accessed
-#define PTE_S (1L << 8)   // swapped-out marker (RSW bit) -- proj4 README
+#define PTE_A (1L << 6)  // 프로젝트 4: page에 접근하면 하드웨어가 1로 바꾼다
+#define PTE_S (1L << 8)  // 프로젝트 4: 디스크로 내보낸 page
 
 // shift a physical address to the right place for a PTE.
 #define PA2PTE(pa) ((((uint64)pa) >> 12) << 10)
 #define PTE2PA(pte) (((pte) >> 10) << 12)
 #define PTE_FLAGS(pte) ((pte) & 0x3FF)
 
-// proj4 README
+// 프로젝트 4: 디스크로 내보낸 page는 PTE의 물리 주소 자리에 swap slot 번호를 적는다.
 #define SLOT2PTE(slot) PA2PTE((uint64)(slot) << 12)
 #define PTE2SLOT(pte)  ((uint)(PTE2PA(pte) >> 12))
 

@@ -91,15 +91,14 @@ struct proc {
   int killed;                  // If non-zero, have been killed
   int xstate;                  // Exit status to be returned to parent's wait
   int pid;                     // Process ID
-  int nice;  // Added in project 01
+  int nice;                    // 프로젝트 1: 0~39, 기본값 20
 
-  // Added for project02
-  // EEVDF fields
-  uint64 runtime;
-  uint64 vruntime;
-  uint64 vdeadline;
-  int timeslice;
-  int is_eligible;
+  // 프로젝트 2: EEVDF
+  uint64 runtime;              // 실행한 시간(tick)
+  uint64 vruntime;             // 가중치로 나눈 실행 시간
+  uint64 vdeadline;            // 이 값이 빠른 프로세스를 먼저 실행한다
+  int timeslice;               // 남은 time slice(tick)
+  int is_eligible;             // 받아야 할 CPU보다 덜 받았으면 1
 
   // wait_lock must be held when using this:
   struct proc *parent;         // Parent process
@@ -115,15 +114,13 @@ struct proc {
   char name[16];               // Process name (debugging)
 };
 
-// Added for project 03 (Virtual Memory / mmap) — see slide 20.
-// One entry per active mmap() region. Kept in a global array of
-// size MAXMMAP (in vm.c). A slot is "in use" iff p != 0.
+// 프로젝트 3: mmap()으로 연결한 영역 하나의 정보. p가 0이면 빈 칸이다.
 struct mmap_area {
-  struct file *f;     // file pointer for file-backed mappings
-  uint64 addr;        // start virtual address of the mapping
-  int length;         // mapping size in bytes (multiple of PGSIZE)
-  int offset;         // file offset (for file-backed mappings)
-  int prot;           // protection bits (PROT_READ | PROT_WRITE)
-  int flags;          // mapping flags (MAP_ANONYMOUS | MAP_POPULATE)
-  struct proc *p;     // owner process; 0 means slot is free
+  struct file *f;              // 연결한 파일
+  uint64 addr;                 // 시작 주소
+  int length;                  // 크기(byte)
+  int offset;                  // 파일에서 시작할 위치
+  int prot;                    // 읽기, 쓰기 권한
+  int flags;                   // MAP_ANONYMOUS, MAP_POPULATE
+  struct proc *p;              // 주인 프로세스
 };

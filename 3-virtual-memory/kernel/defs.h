@@ -59,7 +59,7 @@ void            ireclaim(int);
 void*           kalloc(void);
 void            kfree(void *);
 void            kinit(void);
-uint64          memory_available(void);  // Added for project 01
+uint64          memory_available(void);  // 프로젝트 1
 
 // log.c
 void            initlog(int, struct superblock*);
@@ -102,7 +102,7 @@ void            yield(void);
 int             either_copyout(int user_dst, uint64 dst, void *src, uint64 len);
 int             either_copyin(void *dst, int user_src, uint64 src, uint64 len);
 void            procdump(void);
-//Added for project 01
+// 프로젝트 1
 int             getnice(int);
 int             setnice(int, int);
 void            ps(int);
@@ -176,7 +176,7 @@ int             copyin(pagetable_t, char *, uint64, uint64);
 int             copyinstr(pagetable_t, char *, uint64, uint64);
 int             ismapped(pagetable_t, uint64);
 uint64          vmfault(pagetable_t, uint64, int);
-// Added for project 03 (Virtual Memory / mmap)
+// 프로젝트 3
 uint64          mmap(uint64, int, int, int, int, int);
 int             munmap(uint64);
 int             freemem(void);

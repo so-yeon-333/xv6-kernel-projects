@@ -81,23 +81,19 @@ kalloc(void)
   return (void*)r;
 }
 
-/*
-Helper function for meminfo() 
-Returns total amount of free memory
-Traverses kmem.freelist to count the number of free pages 
-and returns the total available physical memory in bytes (count × PGSIZE)
-*/
+// 프로젝트 1: 남은 메모리의 크기(byte)를 돌려준다.
+// kmem은 이 파일 안에서만 쓰므로 세는 함수도 여기에 두었다.
 uint64
 memory_available(void)
 {
   struct run *r;
   uint64 count = 0;
-  acquire(&kmem.lock); // Prevent concurrent alloc/free while counting
+  acquire(&kmem.lock);
   r = kmem.freelist;
   while(r){
-    count++; // Count each free page
+    count++;
     r = r->next;
   }
   release(&kmem.lock);
-  return count * PGSIZE; // free pages × PGSIZE(4096) bytes = total free memory
+  return count * PGSIZE;
 }

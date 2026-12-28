@@ -59,7 +59,7 @@ void            ireclaim(int);
 void*           kalloc(void);
 void            kfree(void *);
 void            kinit(void);
-uint64          memory_available(void);  // Added for project 01
+uint64          memory_available(void);  // 프로젝트 1
 
 // log.c
 void            initlog(int, struct superblock*);
@@ -102,7 +102,7 @@ void            yield(void);
 int             either_copyout(int user_dst, uint64 dst, void *src, uint64 len);
 int             either_copyin(void *dst, int user_src, uint64 src, uint64 len);
 void            procdump(void);
-//Added for project 01
+// 프로젝트 1
 int             getnice(int);
 int             setnice(int, int);
 void            ps(int);
@@ -176,7 +176,7 @@ int             copyin(pagetable_t, char *, uint64, uint64);
 int             copyinstr(pagetable_t, char *, uint64, uint64);
 int             ismapped(pagetable_t, uint64);
 uint64          vmfault(pagetable_t, uint64, int);
-// Added for project 03 (Virtual Memory / mmap)
+// 프로젝트 3
 uint64          mmap(uint64, int, int, int, int, int);
 int             munmap(uint64);
 int             freemem(void);
@@ -189,7 +189,7 @@ void            plicinithart(void);
 int             plic_claim(void);
 void            plic_complete(int);
 
-// swap.c - proj4 README
+// swap.c (프로젝트 4)
 void   swapinit(void);
 void   swapread(uint64 ptr, int blkno);
 void   swapwrite(uint64 ptr, int blkno);
@@ -199,7 +199,7 @@ void   swap_free_slot(uint slot);
 void  *swap_out(void);
 int    swap_in(pagetable_t pt, uint64 va);
 
-// lru.c - proj4 README
+// lru.c (프로젝트 4)
 void   lruinit(void);
 void   lru_add(pagetable_t pt, uint64 va, uint64 pa);
 void   lru_remove(uint64 pa);

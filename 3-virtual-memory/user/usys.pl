@@ -42,13 +42,13 @@ entry("getpid");
 entry("sbrk");
 entry("pause");
 entry("uptime");
-# system calls added in project 1
+# 프로젝트 1
 entry("getnice");
 entry("setnice");
 entry("ps");
 entry("meminfo");
 entry("waitpid");
-# system calls added in project 3 (Virtual Memory / mmap)
+# 프로젝트 3
 entry("mmap");
 entry("munmap");
 entry("freemem");

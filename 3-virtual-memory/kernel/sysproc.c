@@ -108,7 +108,7 @@ sys_uptime(void)
   return xticks;
 }
 
-//Added for project 01
+// 프로젝트 1
 uint64 sys_getnice(void) {
     int pid;
     argint(0, &pid);
@@ -139,9 +139,7 @@ uint64 sys_waitpid(void) {
     return waitpid(pid);
 }
 
-// Added for project 03 (Virtual Memory / mmap)
-// uint64 mmap(uint64 addr, int length, int prot, int flags,
-//             int fd, int offset) -- slide 11
+// 프로젝트 3
 uint64 sys_mmap(void)
 {
     uint64 addr;
@@ -155,7 +153,6 @@ uint64 sys_mmap(void)
     return mmap(addr, length, prot, flags, fd, offset);
 }
 
-// int munmap(uint64 addr) -- slide 26
 uint64 sys_munmap(void)
 {
     uint64 addr;
@@ -163,7 +160,6 @@ uint64 sys_munmap(void)
     return (uint64)munmap(addr);
 }
 
-// int freemem(void) -- slide 27
 uint64 sys_freemem(void)
 {
     return (uint64)freemem();

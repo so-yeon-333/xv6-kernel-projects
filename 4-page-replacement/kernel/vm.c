@@ -168,9 +168,7 @@ mappages(pagetable_t pagetable, uint64 va, uint64 size, uint64 pa, int perm)
       panic("mappages: remap");
     *pte = PA2PTE(pa) | perm | PTE_V;
 
-    // proj4: track user frames in the LRU list for clock replacement.
-    // Only user pages (PTE_U) are swappable; page-table pages and
-    // kernel pages must never be added. AI was used (Claude).
+    // 프로젝트 4: 사용자 page만 디스크로 내보낼 수 있으므로 사용자 page만 리스트에 넣는다.
     if(perm & PTE_U)
       lru_add(pagetable, a, pa);
     if(a == last)
@@ -210,19 +208,16 @@ uvmunmap(pagetable_t pagetable, uint64 va, uint64 npages, int do_free)
     if((pte = walk(pagetable, a, 0)) == 0) // leaf page table entry allocated?
       continue;
 
-    // PA4: a swapped-out page has PTE_V==0 but PTE_S==1. It owns a swap
-    // slot (not a frame), so free the slot and clear the PTE. There is
-    // nothing to kfree and nothing in the LRU. AI was used (Claude).
+    // 프로젝트 4: 디스크로 내보낸 page라면 메모리 대신 swap slot을 돌려준다.
     if((*pte & PTE_V) == 0){
       if(*pte & PTE_S){
         swap_free_slot(PTE2SLOT(*pte));
         *pte = 0;
       }
-      continue;   // not resident -> nothing else to do
+      continue;
     }
 
-    // Resident page. If it's a user page it may be on the LRU list;
-    // remove it before freeing so the clock never walks a freed frame.
+    // 메모리를 돌려주기 전에 리스트에서 뺀다. 그래야 clock이 사라진 page를 고르지 않는다.
     if(*pte & PTE_U)
       lru_remove(PTE2PA(*pte));
 
@@ -328,16 +323,13 @@ uvmcopy(pagetable_t old, pagetable_t new, uint64 sz)
     if((pte = walk(old, i, 0)) == 0)
       continue;   // page table entry hasn't been allocated
 
-    // proj4: if the parent page is swapped out, bring it back first so we
-    // can copy real contents. swap_in rewrites the PTE in place (V=1,
-    // S=0) and re-attaches it to the LRU. AI was used (Claude).
+    // 프로젝트 4: 부모의 page가 디스크에 있으면 먼저 가져온 다음 복사한다.
     if((*pte & PTE_V) == 0){
       if(*pte & PTE_S){
         if(swap_in(old, i) < 0)
           goto err;
-        // pte pointer is still valid; *pte now describes a resident page.
       } else {
-        continue; // genuinely unallocated
+        continue;
       }
     }
     pa = PTE2PA(*pte);
@@ -368,12 +360,8 @@ uvmclear(pagetable_t pagetable, uint64 va)
   if(pte == 0)
     panic("uvmclear");
 
-  // PA4: clearing PTE_U turns this into a non-user page (the exec stack
-  // guard). It was added to the LRU by mappages() when PTE_U was set, so
-  // it must be removed now -- otherwise the LRU keeps a node pointing into
-  // this page table after the process exits, freewalk() frees the table,
-  // and the next clock walk dereferences a dangling pointer (panic in
-  // walk). AI was used (Claude) to diagnose and fix this.
+  // 프로젝트 4: stack 아래의 guard page는 PTE_U가 지워지면 uvmunmap()이 리스트에서 빼지 않는다.
+  // 그대로 두면 프로세스가 끝난 뒤에 clock이 사라진 page table을 따라가므로 여기에서 뺀다.
   if((*pte & PTE_V) && (*pte & PTE_U))
     lru_remove(PTE2PA(*pte));
 
@@ -493,19 +481,14 @@ copyinstr(pagetable_t pagetable, char *dst, uint64 srcva, uint64 max)
 // that was lazily allocated in sys_sbrk().
 // returns 0 if va is invalid or already mapped, or if
 // out of physical memory, and physical address if successful.
-//
-// Modified for project 03: also dispatches to mmap_fault() when the
-// faulting address lies inside the mmap region (va >= MMAPBASE).
 uint64
 vmfault(pagetable_t pagetable, uint64 va, int read)
 {
   uint64 mem;
   struct proc *p = myproc();
 
-  // Project 03: mmap region fault.
-  // The caller passes `read` = 1 for r_scause()==13 (load fault),
-  // 0 for r_scause()==15 (store/AMO fault). mmap_fault wants the
-  // opposite convention: 1 means "this was a write".
+  // 프로젝트 3: mmap 영역은 항상 p->sz보다 위에 있어서 아래 검사보다 먼저 확인한다.
+  // read는 읽기일 때 1이고 mmap_fault()는 쓰기일 때 1을 받으므로 뒤집어서 넘긴다.
   if (va >= MMAPBASE) {
     return mmap_fault(pagetable, va, !read);
   }
@@ -517,17 +500,14 @@ vmfault(pagetable_t pagetable, uint64 va, int read)
     return 0;
   }
 
-  // PA4: the page may not be unmapped -- it may be swapped out (PTE_V==0,
-  // PTE_S==1). walkaddr()/ismapped() only test PTE_V, so copyin/copyout
-  // and the trap fallback would otherwise treat a swapped page as a fresh
-  // lazy page and zero-fill it, destroying its contents. Detect PTE_S and
-  // bring the real page back from swap instead. AI was used (Claude).
+  // 프로젝트 4: PTE_V가 0이어도 디스크로 내보낸 page일 수 있다.
+  // 확인하지 않으면 아래에서 0으로 채운 page를 주게 되어 내용이 사라진다.
   {
     pte_t *pte = walk(pagetable, va, 0);
     if(pte != 0 && (*pte & PTE_V) == 0 && (*pte & PTE_S)){
       if(swap_in(pagetable, va) < 0)
         return 0;
-      return walkaddr(pagetable, va);   // now resident -> return its pa
+      return walkaddr(pagetable, va);
     }
   }
 
@@ -555,29 +535,12 @@ ismapped(pagetable_t pagetable, uint64 va)
   return 0;
 }
 
-// =====================================================================
-// Project 03 (Virtual Memory / mmap) implementation
-// =====================================================================
-//
-// We keep one system-wide array of mmap_area records. A slot is "in
-// use" iff p != 0; setting p reserves the slot, clearing p frees it.
-//
-// We use NO locking. This is safe under these assumptions, which hold
-// for the test harness (pa3_test) and the xv6 configuration in the
-// provided Makefile:
-//   - xv6 is built with -smp 1 (single CPU), so two user processes
-//     never run system calls simultaneously.
-//   - Every mmap_area is identified by its owner (m->p), so a
-//     concurrent operation in another process can't touch our slots.
-//   - The fault path calls into the file system (ilock/readi), which
-//     can sleep; while we sleep, another process may run. But that
-//     other process can only touch its own slots (m->p == its proc),
-//     so we still don't race with ourselves.
 
+// 프로젝트 3: mmap
+// 모든 프로세스가 함께 쓰는 배열이다. CPU 1개를 기준으로 만들어서 lock은 쓰지 않았다.
 struct mmap_area mmap_areas[MAXMMAP];
 
-// Convert mmap prot bits to RISC-V PTE flag bits. PTE_U is always
-// set because mmap regions are user-accessible.
+// mmap의 권한을 PTE의 권한 bit로 바꾼다.
 static int
 prot_to_pteflags(int prot)
 {
@@ -589,9 +552,8 @@ prot_to_pteflags(int prot)
   return flags;
 }
 
-// Allocate one physical page, zero it, optionally load file data, and
-// install the PTE. Returns the physical address on success, 0 on
-// failure (caller treats this as an invalid access).
+// 메모리 한 page를 준비해서 va에 연결한다. 바로 준비할 때와 page fault가 났을 때 모두 쓴다.
+// 성공하면 물리 주소, 실패하면 0.
 static uint64
 mmap_install_page(pagetable_t pgtbl,
                   uint64 va,
@@ -611,9 +573,7 @@ mmap_install_page(pagetable_t pgtbl,
       return 0;
     }
     ilock(f->ip);
-    // readi may read fewer than PGSIZE bytes if the file ends early;
-    // the remainder of the page stays zero, which is the desired
-    // behavior for partially-mapped file pages.
+    // 파일이 page 중간에서 끝나면 나머지는 0으로 남는다.
     readi(f->ip, 0, (uint64)mem, (uint)file_off, PGSIZE);
     iunlock(f->ip);
   }
@@ -626,19 +586,13 @@ mmap_install_page(pagetable_t pgtbl,
   return (uint64)mem;
 }
 
-// Page-fault handler for the mmap region. Called from vmfault() when
-// va >= MMAPBASE. Implements slides 23-25:
-//   - find the mmap_area containing va
-//   - reject invalid access
-//   - allocate one page, load data, install PTE
-// Returns the physical address on success, 0 on failure.
+// mmap 영역에서 생긴 page fault를 처리한다. 성공하면 물리 주소, 잘못된 접근이면 0.
 uint64
 mmap_fault(pagetable_t pagetable, uint64 va, int write)
 {
   struct proc *p = myproc();
   uint64 page_va = PGROUNDDOWN(va);
 
-  // Find the matching mmap_area.
   struct mmap_area *m = 0;
   for (int i = 0; i < MAXMMAP; i++) {
     struct mmap_area *cand = &mmap_areas[i];
@@ -652,12 +606,10 @@ mmap_fault(pagetable_t pagetable, uint64 va, int write)
   if (m == 0)
     return 0;
 
-  // Permission check: writing to a read-only region is invalid.
-  // Checked here, not in mmap_install_page(): the eager path has no write yet. AI was used (Claude).
+  // 읽기 전용 영역에 쓰려고 하면 잘못된 접근이다.
   if (write && !(m->prot & PROT_WRITE))
     return 0;
 
-  // Already mapped? This shouldn't happen, but guard anyway.
   if (ismapped(pagetable, page_va))
     return 0;
 
@@ -666,17 +618,14 @@ mmap_fault(pagetable_t pagetable, uint64 va, int write)
                            m->prot, m->flags, m->f, file_off);
 }
 
-// The mmap() system call. See slides 10-13.
-// On success: returns the start virtual address of the mapping.
-// On failure: returns 0.
-// filedup() runs after the slot is filled in, so only the MAP_POPULATE
-// rollback has to undo it. Adjacent regions are allowed. AI was used (Claude).
+// MMAPBASE + addr에 length만큼 연결하고 시작 주소를 돌려준다. 실패하면 0.
+// MAP_ANONYMOUS가 있으면 0으로 채운 메모리를, 없으면 파일을 연결한다.
+// 프로세스가 munmap() 없이 끝나는 경우는 처리하지 않았다.
 uint64
 mmap(uint64 addr, int length, int prot, int flags, int fd, int offset)
 {
   struct proc *p = myproc();
 
-  // Argument validation (slide 13).
   if ((addr % PGSIZE) != 0)
     return 0;
   if (length <= 0 || (length % PGSIZE) != 0)
@@ -688,7 +637,6 @@ mmap(uint64 addr, int length, int prot, int flags, int fd, int offset)
   if (start + (uint64)length > TRAPFRAME)
     return 0;
 
-  // File / fd handling.
   struct file *f = 0;
   if (flags & MAP_ANONYMOUS) {
     if (fd != -1)
@@ -707,7 +655,7 @@ mmap(uint64 addr, int length, int prot, int flags, int fd, int offset)
       return 0;
   }
 
-  // Reject overlap with this process's existing mappings.
+  // 이미 연결한 영역과 겹치면 안 된다.
   uint64 end = start + (uint64)length;
   for (int i = 0; i < MAXMMAP; i++) {
     struct mmap_area *m = &mmap_areas[i];
@@ -718,7 +666,6 @@ mmap(uint64 addr, int length, int prot, int flags, int fd, int offset)
       return 0;
   }
 
-  // Find a free slot.
   struct mmap_area *slot = 0;
   for (int i = 0; i < MAXMMAP; i++) {
     if (mmap_areas[i].p == 0) {
@@ -729,7 +676,6 @@ mmap(uint64 addr, int length, int prot, int flags, int fd, int offset)
   if (slot == 0)
     return 0;
 
-  // Fill in the slot.
   slot->addr = start;
   slot->length = length;
   slot->offset = offset;
@@ -740,9 +686,7 @@ mmap(uint64 addr, int length, int prot, int flags, int fd, int offset)
   if (f)
     filedup(f);
 
-  // MAP_POPULATE: install every page now (slide 12).
-  // If kalloc fails halfway, roll back the installed pages, the file
-  // reference and the slot. AI was used (Claude).
+  // MAP_POPULATE가 있으면 지금 모두 준비하고, 없으면 접근할 때 mmap_fault()가 준비한다.
   if (flags & MAP_POPULATE) {
     int npages = length / PGSIZE;
     for (int i = 0; i < npages; i++) {
@@ -750,7 +694,7 @@ mmap(uint64 addr, int length, int prot, int flags, int fd, int offset)
       int file_off = offset + (int)(page_va - start);
       if (mmap_install_page(p->pagetable, page_va,
                             prot, flags, f, file_off) == 0) {
-        // Out of memory partway through; roll back.
+        // 중간에 메모리가 부족하면 지금까지 한 일을 되돌린다.
         for (int j = 0; j < i; j++) {
           uint64 va_j = start + (uint64)j * PGSIZE;
           uvmunmap(p->pagetable, va_j, 1, 1);
@@ -763,13 +707,11 @@ mmap(uint64 addr, int length, int prot, int flags, int fd, int offset)
       }
     }
   }
-  // Without MAP_POPULATE the slot just sits there until fault or munmap.
 
   return start;
 }
 
-// The munmap() system call. See slide 26.
-// Returns 1 on success, -1 on failure.
+// addr에서 시작하는 영역의 연결을 끊는다. 성공하면 1, 실패하면 -1.
 int
 munmap(uint64 addr)
 {
@@ -778,7 +720,6 @@ munmap(uint64 addr)
   if ((addr % PGSIZE) != 0)
     return -1;
 
-  // Find the slot that starts at addr.
   struct mmap_area *m = 0;
   for (int i = 0; i < MAXMMAP; i++) {
     if (mmap_areas[i].p == p && mmap_areas[i].addr == addr) {
@@ -789,10 +730,7 @@ munmap(uint64 addr)
   if (m == 0)
     return -1;
 
-  // For each page in the region: if it was actually faulted in, free
-  // it; if it was lazy and never accessed, just skip it.
-  // uvmunmap() on the whole region would panic on lazy pages, so check
-  // PTE_V page by page. AI was used (Claude).
+  // 한 번도 접근하지 않은 page는 메모리가 없으므로 하나씩 확인해서 돌려준다.
   int npages = m->length / PGSIZE;
   for (int i = 0; i < npages; i++) {
     uint64 va = m->addr + (uint64)i * PGSIZE;
@@ -801,10 +739,9 @@ munmap(uint64 addr)
       continue;
     if ((*pte & PTE_V) == 0)
       continue;
-    uvmunmap(p->pagetable, va, 1, 1);  // do_free = 1 -> kfree the page
+    uvmunmap(p->pagetable, va, 1, 1);
   }
 
-  // Drop the file reference and free the slot.
   if (m->f)
     fileclose(m->f);
   m->f = 0;
@@ -813,18 +750,14 @@ munmap(uint64 addr)
   return 1;
 }
 
-// The freemem() system call. See slide 27.
-// Returns the number of free physical memory PAGES (not bytes).
+// 남은 메모리를 page 수로 돌려준다.
 int
 freemem(void)
 {
   return (int)(memory_available() / PGSIZE);
 }
 
-// Copy parent's mmap regions into the child after kfork()'s uvmcopy().
-// uvmcopy only handles [0, p->sz), so the mmap region is copied here.
-// See slides 7, 38, 45.
-// Returns 0 on success, -1 on failure (caller should free the child).
+// fork할 때 부모의 mmap 영역을 자식에게 복사한다. 성공하면 0, 실패하면 -1.
 int
 mmap_copy(struct proc *parent, struct proc *child)
 {
@@ -833,7 +766,6 @@ mmap_copy(struct proc *parent, struct proc *child)
     if (pm->p != parent)
       continue;
 
-    // Find a free slot for the child.
     struct mmap_area *cm = 0;
     for (int j = 0; j < MAXMMAP; j++) {
       if (mmap_areas[j].p == 0) {
@@ -844,26 +776,19 @@ mmap_copy(struct proc *parent, struct proc *child)
     if (cm == 0)
       return -1;
 
-    // Copy metadata. Owner is now the child. The child shares the
-    // same file as the parent (we bump the ref count).
     *cm = *pm;
     cm->p = child;
     if (cm->f)
       filedup(cm->f);
 
 
-  // Skip the parent's lazy pages (PTE_V == 0); the child faults them in
-  // on demand. AI was used (Claude).
-
-    // For each page in the parent's mapping that's actually allocated,
-    // give the child its own private copy. Pages not yet faulted in
-    // are left lazy in the child as well.
+    // 메모리가 있는 page는 내용을 복사하고, 아직 접근하지 않은 page는 그대로 둔다.
     int npages = pm->length / PGSIZE;
     for (int k = 0; k < npages; k++) {
       uint64 va = pm->addr + (uint64)k * PGSIZE;
       pte_t *ppte = walk(parent->pagetable, va, 0);
       if (ppte == 0 || (*ppte & PTE_V) == 0)
-        continue;  // parent never faulted this page in
+        continue;
       uint64 ppa = PTE2PA(*ppte);
       uint pteflags = PTE_FLAGS(*ppte);
 
