@@ -65,6 +65,12 @@ OBJDUMP = $(TOOLPREFIX)objdump
 
 CFLAGS = -Wall -Werror -Wno-unknown-attributes -O -fno-omit-frame-pointer -ggdb -gdwarf-2
 CFLAGS += -march=rv64gc
+
+# 프로젝트 5: make FIFO=1 qemu로 실행하면 clock 대신 FIFO를 쓴다 (비교용)
+ifdef FIFO
+CFLAGS += -DFIFO
+endif
+
 CFLAGS += -MD
 CFLAGS += -mcmodel=medany
 CFLAGS += -ffreestanding
@@ -154,6 +160,7 @@ UPROGS=\
 	$U/_tvr\
 	$U/_pa3_test\
 	$U/_pa4_test\
+	$U/_clock_test\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)

@@ -159,6 +159,7 @@ lru_select_victim(pagetable_t *out_pt, uint64 *out_va)
       continue;
     }
 
+#ifndef FIFO  // 프로젝트 5: FIFO로 빌드하면 PTE_A를 보지 않는다
     // 최근에 접근한 page는 한 번 봐주고 다음으로 넘어간다.
     // TLB에 예전 정보가 남으면 PTE_A가 다시 1이 되지 않을 수 있어서 함께 비운다.
     if(*pte & PTE_A){
@@ -167,6 +168,7 @@ lru_select_victim(pagetable_t *out_pt, uint64 *out_va)
       lru.head = pg->next;
       continue;
     }
+#endif
 
     // PTE_A가 0인 page를 내보낸다.
     uint64 pa = PTE2PA(*pte);
