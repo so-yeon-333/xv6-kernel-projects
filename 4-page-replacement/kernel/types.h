@@ -8,3 +8,11 @@ typedef unsigned int  uint32;
 typedef unsigned long uint64;
 
 typedef uint64 pde_t;
+
+// AI was used (Claude).
+// proj4 README - requires 
+struct page {
+    struct page *next, *prev;
+    uint64 *pagetable; // same as pagetable_t
+    uint64       vaddr;
+};

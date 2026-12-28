@@ -167,6 +167,12 @@ mappages(pagetable_t pagetable, uint64 va, uint64 size, uint64 pa, int perm)
     if(*pte & PTE_V)
       panic("mappages: remap");
     *pte = PA2PTE(pa) | perm | PTE_V;
+
+    // proj4: track user frames in the LRU list for clock replacement.
+    // Only user pages (PTE_U) are swappable; page-table pages and
+    // kernel pages must never be added. AI was used (Claude).
+    if(perm & PTE_U)
+      lru_add(pagetable, a, pa);
     if(a == last)
       break;
     a += PGSIZE;
@@ -202,9 +208,24 @@ uvmunmap(pagetable_t pagetable, uint64 va, uint64 npages, int do_free)
 
   for(a = va; a < va + npages*PGSIZE; a += PGSIZE){
     if((pte = walk(pagetable, a, 0)) == 0) // leaf page table entry allocated?
-      continue;   
-    if((*pte & PTE_V) == 0)  // has physical page been allocated?
       continue;
+
+    // PA4: a swapped-out page has PTE_V==0 but PTE_S==1. It owns a swap
+    // slot (not a frame), so free the slot and clear the PTE. There is
+    // nothing to kfree and nothing in the LRU. AI was used (Claude).
+    if((*pte & PTE_V) == 0){
+      if(*pte & PTE_S){
+        swap_free_slot(PTE2SLOT(*pte));
+        *pte = 0;
+      }
+      continue;   // not resident -> nothing else to do
+    }
+
+    // Resident page. If it's a user page it may be on the LRU list;
+    // remove it before freeing so the clock never walks a freed frame.
+    if(*pte & PTE_U)
+      lru_remove(PTE2PA(*pte));
+
     if(do_free){
       uint64 pa = PTE2PA(*pte);
       kfree((void*)pa);
@@ -306,8 +327,19 @@ uvmcopy(pagetable_t old, pagetable_t new, uint64 sz)
   for(i = 0; i < sz; i += PGSIZE){
     if((pte = walk(old, i, 0)) == 0)
       continue;   // page table entry hasn't been allocated
-    if((*pte & PTE_V) == 0)
-      continue;   // physical page hasn't been allocated
+
+    // proj4: if the parent page is swapped out, bring it back first so we
+    // can copy real contents. swap_in rewrites the PTE in place (V=1,
+    // S=0) and re-attaches it to the LRU. AI was used (Claude).
+    if((*pte & PTE_V) == 0){
+      if(*pte & PTE_S){
+        if(swap_in(old, i) < 0)
+          goto err;
+        // pte pointer is still valid; *pte now describes a resident page.
+      } else {
+        continue; // genuinely unallocated
+      }
+    }
     pa = PTE2PA(*pte);
     flags = PTE_FLAGS(*pte);
     if((mem = kalloc()) == 0)
@@ -335,6 +367,16 @@ uvmclear(pagetable_t pagetable, uint64 va)
   pte = walk(pagetable, va, 0);
   if(pte == 0)
     panic("uvmclear");
+
+  // PA4: clearing PTE_U turns this into a non-user page (the exec stack
+  // guard). It was added to the LRU by mappages() when PTE_U was set, so
+  // it must be removed now -- otherwise the LRU keeps a node pointing into
+  // this page table after the process exits, freewalk() frees the table,
+  // and the next clock walk dereferences a dangling pointer (panic in
+  // walk). AI was used (Claude) to diagnose and fix this.
+  if((*pte & PTE_V) && (*pte & PTE_U))
+    lru_remove(PTE2PA(*pte));
+
   *pte &= ~PTE_U;
 }
 
@@ -474,6 +516,21 @@ vmfault(pagetable_t pagetable, uint64 va, int read)
   if(ismapped(pagetable, va)) {
     return 0;
   }
+
+  // PA4: the page may not be unmapped -- it may be swapped out (PTE_V==0,
+  // PTE_S==1). walkaddr()/ismapped() only test PTE_V, so copyin/copyout
+  // and the trap fallback would otherwise treat a swapped page as a fresh
+  // lazy page and zero-fill it, destroying its contents. Detect PTE_S and
+  // bring the real page back from swap instead. AI was used (Claude).
+  {
+    pte_t *pte = walk(pagetable, va, 0);
+    if(pte != 0 && (*pte & PTE_V) == 0 && (*pte & PTE_S)){
+      if(swap_in(pagetable, va) < 0)
+        return 0;
+      return walkaddr(pagetable, va);   // now resident -> return its pa
+    }
+  }
+
   mem = (uint64) kalloc();
   if(mem == 0)
     return 0;
@@ -516,8 +573,7 @@ ismapped(pagetable_t pagetable, uint64 va)
 //     can sleep; while we sleep, another process may run. But that
 //     other process can only touch its own slots (m->p == its proc),
 //     so we still don't race with ourselves.
-//  - If this code is ever ported to an SMP build (-smp > 1),
-//    a spinlock around mmap_areas[] would be required.
+
 struct mmap_area mmap_areas[MAXMMAP];
 
 // Convert mmap prot bits to RISC-V PTE flag bits. PTE_U is always
@@ -615,14 +671,6 @@ mmap_fault(pagetable_t pagetable, uint64 va, int write)
 // On failure: returns 0.
 // filedup() runs after the slot is filled in, so only the MAP_POPULATE
 // rollback has to undo it. Adjacent regions are allowed. AI was used (Claude).
-// NOTE(future work, see report section 5.3):
-// kexit() currently does not iterate mmap_areas[] to free slots
-// owned by an exiting process. If a process exits without calling
-// munmap() on every region it created, its slots and physical pages
-// will leak until the slot table fills up. The fix is small —
-// one helper that walks mmap_areas[] filtering by m->p == p, plus
-// one call site in kexit() — but we did not add it because pa3_test
-// always matches every mmap() with a munmap() before exiting.
 uint64
 mmap(uint64 addr, int length, int prot, int flags, int fd, int offset)
 {

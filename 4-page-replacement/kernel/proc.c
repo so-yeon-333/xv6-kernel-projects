@@ -148,8 +148,17 @@ found:
   p->timeslice = 5;
   p->is_eligible = 1;
 
+  // PA4: kalloc() and proc_pagetable() (via walk) may now sleep, because a
+  // failed allocation triggers swap_out(), which does disk I/O. Holding
+  // p->lock across a sleep makes sched() panic("sched locks"). The slot is
+  // already reserved (state==USED), so on a single CPU no one else will
+  // touch it -- drop p->lock during the allocations and retake it after.
+  // AI was used (Claude) to diagnose and fix this.
+  release(&p->lock);
+
   // Allocate a trapframe page.
   if((p->trapframe = (struct trapframe *)kalloc()) == 0){
+    acquire(&p->lock);
     freeproc(p);
     release(&p->lock);
     return 0;
@@ -158,10 +167,13 @@ found:
   // An empty user page table.
   p->pagetable = proc_pagetable(p);
   if(p->pagetable == 0){
+    acquire(&p->lock);
     freeproc(p);
     release(&p->lock);
     return 0;
   }
+
+  acquire(&p->lock);
 
   // Set up new context to start executing at forkret,
   // which returns to user space.
@@ -292,8 +304,18 @@ kfork(void)
     return -1;
   }
 
+  // PA4: uvmcopy()/mmap_copy() may now sleep -- if a parent page is swapped
+  // out, uvmcopy() calls swap_in(), which does disk I/O (bread/virtio) and
+  // blocks. allocproc() returned np with np->lock held; holding a spinlock
+  // across a sleep makes sched() see noff>1 and panic("sched locks").
+  // np is not yet RUNNABLE and not yet linked to any parent, so no other
+  // context can touch it -- safe to drop np->lock for the copy and retake
+  // it afterwards. AI was used (Claude) to diagnose and fix this.
+  release(&np->lock);
+
   // Copy user memory from parent to child.
   if(uvmcopy(p->pagetable, np->pagetable, p->sz) < 0){
+    acquire(&np->lock);
     freeproc(np);
     release(&np->lock);
     return -1;
@@ -305,10 +327,13 @@ kfork(void)
   // only walks [0, p->sz), so the mmap region (>= MMAPBASE) is
   // copied separately here.
   if (mmap_copy(p, np) < 0) {
+    acquire(&np->lock);
     freeproc(np);
     release(&np->lock);
     return -1;
   }
+
+  acquire(&np->lock);
 
   // copy saved user registers.
   *(np->trapframe) = *(p->trapframe);
