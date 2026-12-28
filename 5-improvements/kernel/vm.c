@@ -168,6 +168,11 @@ mappages(pagetable_t pagetable, uint64 va, uint64 size, uint64 pa, int perm)
       panic("mappages: remap");
     *pte = PA2PTE(pa) | perm | PTE_V;
 
+    // 프로젝트 5: 새 사용자 page는 PTE_A를 1로 시작한다. sbrk()는 프로그램이 쓰기 전에
+    // page를 만들기 때문에, 0으로 두면 clock이 한 번도 쓰지 않은 page를 내보낸다.
+    if(perm & PTE_U)
+      *pte |= PTE_A;
+
     // 프로젝트 4: 사용자 page만 디스크로 내보낼 수 있으므로 사용자 page만 리스트에 넣는다.
     if(perm & PTE_U)
       lru_add(pagetable, a, pa);
