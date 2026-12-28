@@ -22,6 +22,9 @@ uint64 nice_to_weight[40] = {
      36,    29,    23,    18,    15   // 35-39
 };
 
+// 프로젝트 5: 실행할 수 있는 프로세스의 vruntime 중 가장 작은 값
+static uint64 min_vruntime;
+
 // 프로젝트 5: nice 값이 nice인 프로세스가 n tick 실행했을 때 늘어나는 vruntime
 uint64
 vtime(int n, int nice)
@@ -514,6 +517,7 @@ scheduler(void)
     }
 
     if(v0 == ~0ULL) v0 = 0;
+    if(v0 > min_vruntime) min_vruntime = v0;
 
     for(p = proc; p < &proc[NPROC]; p++){
       acquire(&p->lock);
@@ -696,6 +700,11 @@ wakeup(void *chan)
       if(p->state == SLEEPING && p->chan == chan) {
 
         p->state = RUNNABLE;
+        // 프로젝트 5: 자는 동안에는 vruntime이 늘지 않는다. 그대로 두면 깨어난 뒤에
+        // 다른 프로세스를 따라잡을 때까지 CPU를 독차지하므로 최솟값까지 올린다.
+        if(p->vruntime < min_vruntime)
+          p->vruntime = min_vruntime;
+
         // 프로젝트 2: 깨어나면 time slice와 vdeadline을 새로 계산한다.
         p->timeslice = TIMESLICE;
         p->vdeadline = p->vruntime + vtime(TIMESLICE, p->nice);
