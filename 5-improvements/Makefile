@@ -163,6 +163,7 @@ UPROGS=\
 	$U/_clock_test\
 	$U/_mmap_test\
 	$U/_nice_test\
+	$U/_proc_test\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)
