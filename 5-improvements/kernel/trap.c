@@ -169,8 +169,6 @@ kerneltrap()
   w_sstatus(sstatus);
 }
 
-extern uint64 nice_to_weight[40];
-
 void
 clockintr()
 {
@@ -188,7 +186,7 @@ clockintr()
   if(p != 0 && p->state == RUNNING){
     acquire(&p->lock);
     p->runtime += 1;
-    p->vruntime += 1024 / nice_to_weight[p->nice];
+    p->vruntime += vtime(1, p->nice);
     p->timeslice -= 1;
     release(&p->lock);
   }

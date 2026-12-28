@@ -22,6 +22,13 @@ uint64 nice_to_weight[40] = {
      36,    29,    23,    18,    15   // 35-39
 };
 
+// 프로젝트 5: nice 값이 nice인 프로세스가 n tick 실행했을 때 늘어나는 vruntime
+uint64
+vtime(int n, int nice)
+{
+  return n * VTICK * 1024 / nice_to_weight[nice];
+}
+
 struct proc *initproc;
 
 int nextpid = 1;
@@ -142,7 +149,7 @@ found:
   p->runtime = 0;
   p->vruntime = 0;
   p->vdeadline = 0;
-  p->timeslice = 5;
+  p->timeslice = TIMESLICE;
   p->is_eligible = 1;
 
   // 프로젝트 4: kalloc()이 page를 디스크로 내보내느라 잠들 수 있다.
@@ -351,8 +358,8 @@ kfork(void)
   np->vruntime = p->vruntime;
   np->nice = p->nice;
   np->runtime = 0;
-  np->timeslice = 5;
-  np->vdeadline = np->vruntime + 5 * 1024 / nice_to_weight[np->nice];
+  np->timeslice = TIMESLICE;
+  np->vdeadline = np->vruntime + vtime(TIMESLICE, np->nice);
   np->is_eligible = 1;
 
   np->state = RUNNABLE;
@@ -556,8 +563,8 @@ scheduler(void)
     if(chosen != 0){
       acquire(&chosen->lock);
       // 새 time slice를 주고 vdeadline을 다시 계산한다.
-      chosen->vdeadline = chosen->vruntime + 5 * 1024 / nice_to_weight[chosen->nice];
-      chosen->timeslice = 5;
+      chosen->vdeadline = chosen->vruntime + vtime(TIMESLICE, chosen->nice);
+      chosen->timeslice = TIMESLICE;
       chosen->state = RUNNING;
       c->proc = chosen;
       swtch(&c->context, &chosen->context);
@@ -690,8 +697,8 @@ wakeup(void *chan)
 
         p->state = RUNNABLE;
         // 프로젝트 2: 깨어나면 time slice와 vdeadline을 새로 계산한다.
-        p->timeslice = 5;
-        p->vdeadline = p->vruntime + 5 * 1024 / nice_to_weight[p->nice];
+        p->timeslice = TIMESLICE;
+        p->vdeadline = p->vruntime + vtime(TIMESLICE, p->nice);
         p->is_eligible = 1;
 
         p->state = RUNNABLE;
@@ -839,7 +846,7 @@ setnice(int pid, int value)
             p->nice = value;
 
             // 프로젝트 2: 가중치가 바뀌었으므로 vdeadline도 다시 계산한다.
-            p->vdeadline = p->vruntime + 5 * 1024 / nice_to_weight[p->nice];
+            p->vdeadline = p->vruntime + vtime(TIMESLICE, p->nice);
             p->is_eligible = 1;
 
             release(&p->lock);
@@ -884,8 +891,8 @@ ps(int pid)
           p->nice,
           (p->runtime * 1000) / nice_to_weight[p->nice],
           p->runtime * 1000,
-          p->vruntime * 1000,
-          p->vdeadline * 1000,
+          p->vruntime * 1000 / VTICK,
+          p->vdeadline * 1000 / VTICK,
           p->is_eligible,
           ticks * 1000
         );
@@ -909,8 +916,8 @@ ps(int pid)
           p->nice,
           (p->runtime * 1000) / nice_to_weight[p->nice],
           p->runtime * 1000,
-          p->vruntime * 1000,
-          p->vdeadline * 1000,
+          p->vruntime * 1000 / VTICK,
+          p->vdeadline * 1000 / VTICK,
           p->is_eligible,
           ticks * 1000
         );
@@ -925,8 +932,8 @@ ps(int pid)
           p->nice,
           (p->runtime * 1000) / nice_to_weight[p->nice],
           p->runtime * 1000,
-          p->vruntime * 1000,
-          p->vdeadline * 1000,
+          p->vruntime * 1000 / VTICK,
+          p->vdeadline * 1000 / VTICK,
           p->is_eligible,
           ticks * 1000
         );

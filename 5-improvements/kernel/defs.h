@@ -108,6 +108,7 @@ int             setnice(int, int);
 void            ps(int);
 uint64          meminfo(void);
 int             waitpid(int);
+uint64          vtime(int, int);  // 프로젝트 5
 
 // swtch.S
 void            swtch(struct context*, struct context*);

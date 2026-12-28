@@ -13,6 +13,12 @@
 #define MAXPATH      128   // maximum file path name
 #define USERSTACK    1     // user stack pages
 
+// 프로젝트 5: nice 20인 프로세스가 1 tick 실행했을 때 늘어나는 vruntime.
+// 1로 두면 가중치가 1024보다 큰 프로세스는 1024 / 가중치가 0이 되어 vruntime이 늘지 않는다.
+// 2의 16제곱 배로 저장해서 소수점 아래를 남긴다.
+#define VTICK        (1UL << 16)
+#define TIMESLICE    5   // 한 번에 받는 time slice(tick)
+
 // 프로젝트 3: mmap
 #define PROT_READ     0x1
 #define PROT_WRITE    0x2
