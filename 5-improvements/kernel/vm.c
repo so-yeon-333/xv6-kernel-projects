@@ -492,6 +492,18 @@ vmfault(pagetable_t pagetable, uint64 va, int read)
   uint64 mem;
   struct proc *p = myproc();
 
+  // 프로젝트 4: PTE_V가 0이어도 디스크로 내보낸 page일 수 있다.
+  // 확인하지 않으면 아래에서 0으로 채운 page를 주게 되어 내용이 사라진다.
+  // 프로젝트 5: mmap 영역의 page도 디스크로 나가므로 가장 먼저 확인한다.
+  if (va < MAXVA) {
+    pte_t *pte = walk(pagetable, va, 0);
+    if(pte != 0 && (*pte & PTE_V) == 0 && (*pte & PTE_S)){
+      if(swap_in(pagetable, PGROUNDDOWN(va)) < 0)
+        return 0;
+      return walkaddr(pagetable, PGROUNDDOWN(va));
+    }
+  }
+
   // 프로젝트 3: mmap 영역은 항상 p->sz보다 위에 있어서 아래 검사보다 먼저 확인한다.
   // read는 읽기일 때 1이고 mmap_fault()는 쓰기일 때 1을 받으므로 뒤집어서 넘긴다.
   if (va >= MMAPBASE) {
@@ -503,17 +515,6 @@ vmfault(pagetable_t pagetable, uint64 va, int read)
   va = PGROUNDDOWN(va);
   if(ismapped(pagetable, va)) {
     return 0;
-  }
-
-  // 프로젝트 4: PTE_V가 0이어도 디스크로 내보낸 page일 수 있다.
-  // 확인하지 않으면 아래에서 0으로 채운 page를 주게 되어 내용이 사라진다.
-  {
-    pte_t *pte = walk(pagetable, va, 0);
-    if(pte != 0 && (*pte & PTE_V) == 0 && (*pte & PTE_S)){
-      if(swap_in(pagetable, va) < 0)
-        return 0;
-      return walkaddr(pagetable, va);
-    }
   }
 
   mem = (uint64) kalloc();
@@ -798,8 +799,11 @@ mmap_copy(struct proc *parent, struct proc *child)
     for (int k = 0; k < npages; k++) {
       uint64 va = pm->addr + (uint64)k * PGSIZE;
       pte_t *ppte = walk(parent->pagetable, va, 0);
-      if (ppte == 0 || (*ppte & PTE_V) == 0)
+      if (ppte == 0 || (*ppte & (PTE_V | PTE_S)) == 0)
         continue;
+      // 프로젝트 5: 부모의 page가 디스크에 있으면 먼저 가져온다.
+      if ((*ppte & PTE_V) == 0 && swap_in(parent->pagetable, va) < 0)
+        return -1;
       uint64 ppa = PTE2PA(*ppte);
       uint pteflags = PTE_FLAGS(*ppte);
 
