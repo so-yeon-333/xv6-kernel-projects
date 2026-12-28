@@ -76,11 +76,23 @@ pipeclose(struct pipe *pi, int writable)
 int
 pipewrite(struct pipe *pi, uint64 addr, int n)
 {
-  int i = 0;
+  int i = 0, len = 0, base = 0;
   struct proc *pr = myproc();
+  char buf[PIPESIZE];
 
+  // 프로젝트 5: 사용자 page가 디스크에 있으면 가져오는 동안 잠들 수 있다.
+  // pi->lock은 spinlock이라 잡은 채로 잠들 수 없으므로, lock을 풀고 buf로 옮겨 둔다.
   acquire(&pi->lock);
   while(i < n){
+    if(i == base + len){
+      release(&pi->lock);
+      base = i;
+      len = n - i < PIPESIZE ? n - i : PIPESIZE;
+      int r = copyin(pr->pagetable, buf, addr + i, len);
+      acquire(&pi->lock);
+      if(r == -1)
+        break;
+    }
     if(pi->readopen == 0 || killed(pr)){
       release(&pi->lock);
       return -1;
@@ -89,10 +101,7 @@ pipewrite(struct pipe *pi, uint64 addr, int n)
       wakeup(&pi->nread);
       sleep(&pi->nwrite, &pi->lock);
     } else {
-      char ch;
-      if(copyin(pr->pagetable, &ch, addr + i, 1) == -1)
-        break;
-      pi->data[pi->nwrite++ % PIPESIZE] = ch;
+      pi->data[pi->nwrite++ % PIPESIZE] = buf[i - base];
       i++;
     }
   }
@@ -107,7 +116,7 @@ piperead(struct pipe *pi, uint64 addr, int n)
 {
   int i;
   struct proc *pr = myproc();
-  char ch;
+  char buf[PIPESIZE];
 
   acquire(&pi->lock);
   while(pi->nread == pi->nwrite && pi->writeopen){  //DOC: pipe-empty
@@ -118,17 +127,15 @@ piperead(struct pipe *pi, uint64 addr, int n)
     sleep(&pi->nread, &pi->lock); //DOC: piperead-sleep
   }
   for(i = 0; i < n; i++){  //DOC: piperead-copy
-    if(pi->nread == pi->nwrite)
+    if(pi->nread == pi->nwrite || i == PIPESIZE)
       break;
-    ch = pi->data[pi->nread % PIPESIZE];
-    if(copyout(pr->pagetable, addr + i, &ch, 1) == -1) {
-      if(i == 0)
-        i = -1;
-      break;
-    }
-    pi->nread++;
+    buf[i] = pi->data[pi->nread++ % PIPESIZE];
   }
   wakeup(&pi->nwrite);  //DOC: piperead-wakeup
   release(&pi->lock);
+
+  // 프로젝트 5: 사용자 메모리로 옮기는 일은 lock을 푼 뒤에 한다.
+  if(i > 0 && copyout(pr->pagetable, addr, buf, i) == -1)
+    return -1;
   return i;
 }

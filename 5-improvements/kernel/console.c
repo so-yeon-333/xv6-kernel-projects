@@ -115,7 +115,11 @@ consoleread(int user_dst, uint64 dst, int n)
 
     // copy the input byte to the user-space buffer.
     cbuf = c;
-    if(either_copyout(user_dst, dst, &cbuf, 1) == -1)
+    // 프로젝트 5: page를 디스크에서 가져오느라 잠들 수 있어서 lock을 풀고 옮긴다.
+    release(&cons.lock);
+    int r = either_copyout(user_dst, dst, &cbuf, 1);
+    acquire(&cons.lock);
+    if(r == -1)
       break;
 
     dst++;
