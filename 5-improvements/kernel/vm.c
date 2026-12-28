@@ -213,12 +213,16 @@ uvmunmap(pagetable_t pagetable, uint64 va, uint64 npages, int do_free)
     if((pte = walk(pagetable, a, 0)) == 0) // leaf page table entry allocated?
       continue;
 
+    // 프로젝트 5: 확인하고 지우는 사이에 page가 나가지 않게 한다.
+    acquire(&evict_lock);
+
     // 프로젝트 4: 디스크로 내보낸 page라면 메모리 대신 swap slot을 돌려준다.
     if((*pte & PTE_V) == 0){
       if(*pte & PTE_S){
         swap_free_slot(PTE2SLOT(*pte));
         *pte = 0;
       }
+      release(&evict_lock);
       continue;
     }
 
@@ -231,6 +235,7 @@ uvmunmap(pagetable_t pagetable, uint64 va, uint64 npages, int do_free)
       kfree((void*)pa);
     }
     *pte = 0;
+    release(&evict_lock);
   }
 }
 
@@ -310,6 +315,56 @@ uvmfree(pagetable_t pagetable, uint64 sz)
   freewalk(pagetable);
 }
 
+// 프로젝트 5: va의 page를 메모리에 두고 물리 주소를 돌려준다.
+// 성공하면 evict_lock을 잡은 채로 돌아오므로, 다 쓴 뒤에 풀어야 한다. 실패하면 0.
+static uint64
+hold_page(pagetable_t pagetable, uint64 va, int read)
+{
+  uint64 pa;
+
+  for(;;){
+    acquire(&evict_lock);
+    if((pa = walkaddr(pagetable, va)) != 0)
+      return pa;
+    release(&evict_lock);
+    if(vmfault(pagetable, va, read) == 0)
+      return 0;
+  }
+}
+
+// 프로젝트 5: pagetable의 va에 있는 page를 mem으로 복사한다.
+// 디스크에 있으면 먼저 가져온다. 성공하면 0, 실패하면 -1.
+static int
+copy_page(pagetable_t pagetable, uint64 va, char *mem, uint *flags)
+{
+  pte_t *pte = walk(pagetable, va, 0);
+
+  for(;;){
+    acquire(&evict_lock);
+    if(*pte & PTE_V){
+      memmove(mem, (char *)PTE2PA(*pte), PGSIZE);
+      *flags = PTE_FLAGS(*pte);
+      release(&evict_lock);
+      return 0;
+    }
+    release(&evict_lock);
+    if(swap_in(pagetable, va) < 0)
+      return -1;
+  }
+}
+
+// 프로젝트 5: 커널의 buf에서 va의 page로 n byte를 옮긴다. exec이 프로그램을 읽어 올 때 쓴다.
+int
+fill_page(pagetable_t pagetable, uint64 va, char *buf, uint n)
+{
+  uint64 pa = hold_page(pagetable, va, 1);
+  if(pa == 0)
+    return -1;
+  memmove((char *)pa, buf, n);
+  release(&evict_lock);
+  return 0;
+}
+
 // Given a parent process's page table, copy
 // its memory into a child's page table.
 // Copies both the page table and the
@@ -320,7 +375,7 @@ int
 uvmcopy(pagetable_t old, pagetable_t new, uint64 sz)
 {
   pte_t *pte;
-  uint64 pa, i;
+  uint64 i;
   uint flags;
   char *mem;
 
@@ -328,20 +383,17 @@ uvmcopy(pagetable_t old, pagetable_t new, uint64 sz)
     if((pte = walk(old, i, 0)) == 0)
       continue;   // page table entry hasn't been allocated
 
-    // 프로젝트 4: 부모의 page가 디스크에 있으면 먼저 가져온 다음 복사한다.
-    if((*pte & PTE_V) == 0){
-      if(*pte & PTE_S){
-        if(swap_in(old, i) < 0)
-          goto err;
-      } else {
-        continue;
-      }
-    }
-    pa = PTE2PA(*pte);
-    flags = PTE_FLAGS(*pte);
+    if((*pte & (PTE_V | PTE_S)) == 0)
+      continue;
+
+    // 프로젝트 5: 메모리를 먼저 받는다. 부모의 page를 확인한 뒤에 받으면
+    // 받는 동안 그 page가 디스크로 나가서 엉뚱한 내용을 복사할 수 있다.
     if((mem = kalloc()) == 0)
       goto err;
-    memmove(mem, (char*)pa, PGSIZE);
+    if(copy_page(old, i, mem, &flags) < 0){
+      kfree(mem);
+      goto err;
+    }
     if(mappages(new, i, PGSIZE, (uint64)mem, flags) != 0){
       kfree(mem);
       goto err;
@@ -365,12 +417,15 @@ uvmclear(pagetable_t pagetable, uint64 va)
   if(pte == 0)
     panic("uvmclear");
 
+  acquire(&evict_lock);
+
   // 프로젝트 4: stack 아래의 guard page는 PTE_U가 지워지면 uvmunmap()이 리스트에서 빼지 않는다.
   // 그대로 두면 프로세스가 끝난 뒤에 clock이 사라진 page table을 따라가므로 여기에서 뺀다.
   if((*pte & PTE_V) && (*pte & PTE_U))
     lru_remove(PTE2PA(*pte));
 
   *pte &= ~PTE_U;
+  release(&evict_lock);
 }
 
 // Copy from kernel to user.
@@ -387,22 +442,22 @@ copyout(pagetable_t pagetable, uint64 dstva, char *src, uint64 len)
     if(va0 >= MAXVA)
       return -1;
   
-    pa0 = walkaddr(pagetable, va0);
-    if(pa0 == 0) {
-      if((pa0 = vmfault(pagetable, va0, 0)) == 0) {
-        return -1;
-      }
-    }
+    // 프로젝트 5: 옮기는 동안 page가 디스크로 나가지 않게 한다.
+    if((pa0 = hold_page(pagetable, va0, 0)) == 0)
+      return -1;
 
     pte = walk(pagetable, va0, 0);
     // forbid copyout over read-only user text pages.
-    if((*pte & PTE_W) == 0)
+    if((*pte & PTE_W) == 0){
+      release(&evict_lock);
       return -1;
+    }
       
     n = PGSIZE - (dstva - va0);
     if(n > len)
       n = len;
     memmove((void *)(pa0 + (dstva - va0)), src, n);
+    release(&evict_lock);
 
     len -= n;
     src += n;
@@ -421,16 +476,13 @@ copyin(pagetable_t pagetable, char *dst, uint64 srcva, uint64 len)
 
   while(len > 0){
     va0 = PGROUNDDOWN(srcva);
-    pa0 = walkaddr(pagetable, va0);
-    if(pa0 == 0) {
-      if((pa0 = vmfault(pagetable, va0, 0)) == 0) {
-        return -1;
-      }
-    }
+    if((pa0 = hold_page(pagetable, va0, 1)) == 0)
+      return -1;
     n = PGSIZE - (srcva - va0);
     if(n > len)
       n = len;
     memmove(dst, (void *)(pa0 + (srcva - va0)), n);
+    release(&evict_lock);
 
     len -= n;
     dst += n;
@@ -451,8 +503,8 @@ copyinstr(pagetable_t pagetable, char *dst, uint64 srcva, uint64 max)
 
   while(got_null == 0 && max > 0){
     va0 = PGROUNDDOWN(srcva);
-    pa0 = walkaddr(pagetable, va0);
-    if(pa0 == 0)
+    // 프로젝트 5: 문자열이 있는 page도 디스크에 있을 수 있다.
+    if((pa0 = hold_page(pagetable, va0, 1)) == 0)
       return -1;
     n = PGSIZE - (srcva - va0);
     if(n > max)
@@ -472,6 +524,7 @@ copyinstr(pagetable_t pagetable, char *dst, uint64 srcva, uint64 max)
       p++;
       dst++;
     }
+    release(&evict_lock);
 
     srcva = va0 + PGSIZE;
   }
@@ -500,7 +553,8 @@ vmfault(pagetable_t pagetable, uint64 va, int read)
     if(pte != 0 && (*pte & PTE_V) == 0 && (*pte & PTE_S)){
       if(swap_in(pagetable, PGROUNDDOWN(va)) < 0)
         return 0;
-      return walkaddr(pagetable, PGROUNDDOWN(va));
+      // 프로젝트 5: 여기에서 바로 다시 나갈 수도 있으므로 주소 대신 성공했다는 것만 알린다.
+      return 1;
     }
   }
 
@@ -801,16 +855,15 @@ mmap_copy(struct proc *parent, struct proc *child)
       pte_t *ppte = walk(parent->pagetable, va, 0);
       if (ppte == 0 || (*ppte & (PTE_V | PTE_S)) == 0)
         continue;
-      // 프로젝트 5: 부모의 page가 디스크에 있으면 먼저 가져온다.
-      if ((*ppte & PTE_V) == 0 && swap_in(parent->pagetable, va) < 0)
-        return -1;
-      uint64 ppa = PTE2PA(*ppte);
-      uint pteflags = PTE_FLAGS(*ppte);
 
+      uint pteflags;
       char *cmem = kalloc();
       if (cmem == 0)
         return -1;
-      memmove(cmem, (char *)ppa, PGSIZE);
+      if (copy_page(parent->pagetable, va, cmem, &pteflags) < 0) {
+        kfree(cmem);
+        return -1;
+      }
       if (mappages(child->pagetable, va, PGSIZE,
                    (uint64)cmem, pteflags) != 0) {
         kfree(cmem);

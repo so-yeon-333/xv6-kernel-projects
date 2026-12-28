@@ -30,12 +30,23 @@ struct {
   uint            next;  // 다음에 찾아볼 slot
 } swapmap;
 
+// 프로젝트 5: page를 내보내는 동안 다른 프로세스가 끼어들면 데이터가 섞인다.
+//
+// evict_lock  PTE를 확인하고 그 물리 page를 쓰는 동안 잡는다. 잡고 있으면 page가 나가지 않는다.
+//             spinlock이라 잡은 채로 잠들 수 없다.
+// swap_io     디스크에 쓰고 읽는 동안 잡는다. 아직 다 쓰지 않은 slot을 읽는 것을 막는다.
+struct spinlock evict_lock;
+static struct sleeplock swap_io;
+
 void
 swapinit(void)
 {
   initlock(&swapstats.lock, "swapstats");
   swapstats.nr_sectors_read  = 0;
   swapstats.nr_sectors_write = 0;
+
+  initlock(&evict_lock, "evict");
+  initsleeplock(&swap_io, "swap_io");
 
   initlock(&swapmap.lock, "swapmap");
   swapmap.bits = (uchar *)kalloc();
@@ -137,33 +148,36 @@ swapstat(int *nr_sectors_read, int *nr_sectors_write)
 void *
 swap_out(void)
 {
-  
-    pagetable_t pt;
+  pagetable_t pt;
   uint64 va;
 
-  uint64 pa = lru_select_victim(&pt, &va);
-  if(pa == 0)
-    return 0;
-
   int slot = swap_alloc_slot();
-  if(slot < 0){
-    lru_add(pt, va, pa);  // slot이 없으면 고른 page를 되돌려 놓는다
+  if(slot < 0)
     return 0;
-  }
 
-  swapwrite(pa, slot);
+  acquiresleep(&swap_io);
 
-  pte_t *pte = walk(pt, va, 0);
-  if(pte == 0){
+  // 프로젝트 5: page를 고르고 PTE를 바꾸는 일을 한 번에 끝낸 다음 디스크에 쓴다.
+  // 먼저 쓰고 나중에 바꾸면, 쓰는 동안 프로그램이 바꾼 값이 사라진다.
+  acquire(&evict_lock);
+  uint64 pa = lru_select_victim(&pt, &va);
+  if(pa == 0){
+    release(&evict_lock);
+    releasesleep(&swap_io);
     swap_free_slot(slot);
     return 0;
   }
   // PTE에 메모리 주소 대신 slot 번호를 적는다. 권한 bit는 그대로 둔다.
+  pte_t *pte = walk(pt, va, 0);
   uint64 flags = PTE_FLAGS(*pte);
   flags &= ~PTE_V;
   flags |=  PTE_S;
   *pte = SLOT2PTE(slot) | flags;
   sfence_vma();
+  release(&evict_lock);
+
+  swapwrite(pa, slot);
+  releasesleep(&swap_io);
 
   return (void *)pa;
 }
@@ -188,7 +202,9 @@ swap_in(pagetable_t pt, uint64 va)
   if(mem == 0)
     return -1;
 
+  acquiresleep(&swap_io);
   swapread((uint64)mem, slot);
+  releasesleep(&swap_io);
   swap_free_slot(slot);
 
   uint64 flags = PTE_FLAGS(*pte);
@@ -196,7 +212,9 @@ swap_in(pagetable_t pt, uint64 va)
   flags &= ~PTE_S;
   *pte = PA2PTE((uint64)mem) | flags;
 
-  lru_add(pt, va, (uint64)mem);
+  // 프로젝트 5: 사용자가 쓸 수 없는 guard page는 다시 내보내지 않는다.
+  if(flags & PTE_U)
+    lru_add(pt, va, (uint64)mem);
 
   sfence_vma();
   return 0;

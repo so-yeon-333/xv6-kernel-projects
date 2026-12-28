@@ -158,19 +158,25 @@ static int
 loadseg(pagetable_t pagetable, uint64 va, struct inode *ip, uint offset, uint sz)
 {
   uint i, n;
-  uint64 pa;
+
+  // 프로젝트 5: 파일을 읽는 동안 잠들면 page가 디스크로 나갈 수 있다.
+  // 그래서 커널의 page로 먼저 읽고 나서 옮긴다.
+  char *buf = kalloc();
+  if(buf == 0)
+    return -1;
 
   for(i = 0; i < sz; i += PGSIZE){
-    pa = walkaddr(pagetable, va + i);
-    if(pa == 0)
-      panic("loadseg: address should exist");
     if(sz - i < PGSIZE)
       n = sz - i;
     else
       n = PGSIZE;
-    if(readi(ip, 0, (uint64)pa, offset+i, n) != n)
+    if(readi(ip, 0, (uint64)buf, offset+i, n) != n ||
+       fill_page(pagetable, va + i, buf, n) < 0){
+      kfree(buf);
       return -1;
+    }
   }
-  
+
+  kfree(buf);
   return 0;
 }

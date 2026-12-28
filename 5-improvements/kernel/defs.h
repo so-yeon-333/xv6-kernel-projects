@@ -183,7 +183,9 @@ int             munmap(uint64);
 int             freemem(void);
 int             mmap_copy(struct proc *parent, struct proc *child);
 uint64          mmap_fault(pagetable_t, uint64, int);
-void            mmap_cleanup(struct proc *);  // 프로젝트 5
+// 프로젝트 5
+void            mmap_cleanup(struct proc *);
+int             fill_page(pagetable_t, uint64, char *, uint);
 
 // plic.c
 void            plicinit(void);
@@ -199,6 +201,7 @@ void   swapstat(int *nr_sectors_read, int *nr_sectors_write);
 int    swap_alloc_slot(void);
 void   swap_free_slot(uint slot);
 void  *swap_out(void);
+extern struct spinlock evict_lock;  // 프로젝트 5
 int    swap_in(pagetable_t pt, uint64 va);
 
 // lru.c (프로젝트 4)
